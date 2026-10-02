@@ -102,7 +102,7 @@ void SensitivityCalculator::SetLowerBound(double lowerBound) { lowerBound_ = low
 
 void SensitivityCalculator::SetUpperBound(double upperBound) { upperBound_ = upperBound; }
 
-void SensitivityCalculator::Prepare(Phase phase) {
+void SensitivityCalculator::Prepare(Phase2Kind phase) {
   sensitivities = new SensitivityDataReader(phase);
   sensitivities->SetResults(data_);
   sensitivities->ReadParentFile();

@@ -159,12 +159,18 @@ class Soot {
   // particles with numPP = 0 count as 1.
   std::vector<double> SpecificSurfaceArea(int min_section) const;
 
+  // --- Soot volume fraction [-] of a subset of BINs ---------------------------------------
+  // fv = sum_b rho_gas * omega_b / rho_soot_b over the BINs b whose species index is in
+  // `species` (e.g. the members of a species class) and with Bin_section >= min_section.
+  // Same quantity as the total getFvSootProfile, restricted to the subset, 
+  // so subsets partitioning the soot BINs sum to it. Returns columns abscissa, fv.
+  std::map<std::string, std::vector<double>> VolumeFractionOfSpecies(
+      const std::vector<unsigned int>& species, int min_section) const;
+
   // --- Takes the weighted average of any per-BIN property along the abscissa --------
   // Over BINs with Bin_section >= min_section and a finite property value:
-  //   weighting = "mass"   -> w_i = N_i m_i   (kg/m3),  N_i = C_i * N_A --- used for fv
-  //   and SSA
-  //               "carbon" -> w_i = C_i nC_i  (mol of C/m3); for p = H/C --- used for H/C
-  //               ratio
+  //   weighting = "mass"   -> w_i = N_i m_i   (kg/m3),  N_i = C_i * N_A --- used for fv and SSA
+  //               "carbon" -> w_i = C_i nC_i  (mol of C/m3); for p = H/C --- used for H/C ratio
   // `property` holds one value per BIN, in BIN order (e.g. htoc(), dpp()).
   // Returns columns abscissa, mean (NaN where there is no soot), mass_kg_per_m3.
   std::map<std::string, std::vector<double>> AveragedProfile(

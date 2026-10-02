@@ -34,6 +34,8 @@
 |                                                                         |
 \*-----------------------------------------------------------------------*/
 
+#include "KineticMapReaderUtils.h"
+
 KineticMapReader_Solid::KineticMapReader_Solid() {
   phase_label_ = "solid";
   has_ropa_ = false;
@@ -55,25 +57,27 @@ bool KineticMapReader_Solid::Load(const std::string& folder_name) {
   boost::property_tree::ptree ptree;
   boost::property_tree::read_xml(path_mechanism.string(), ptree);
 
-  std::streambuf* old_buf = std::cout.rdbuf();
-  std::ofstream null_stream("/dev/null");
-  std::cout.rdbuf(null_stream.rdbuf());
+  {
+  KineticMapReaderUtils::StdoutSilencer silence;
 
   thermodynamicsMap_ = new OpenSMOKE::ThermodynamicsMap_Solid_CHEMKIN(ptree);
   // Material 1 (1-based) - same single-non-gas-phase assumption as liquid.
   kineticsMap_ = new OpenSMOKE::KineticsMap_Solid_CHEMKIN(*thermodynamicsMap_, ptree, 1u);
 
-  std::cout.rdbuf(old_buf);
+  }
 
   species_names_ = thermodynamicsMap_->NamesOfSpecies();
 
-  // No reaction_names file exists for solid mechanisms 
-  // Labels come from just the reaction number
+  ReadCondensedBlock(ptree, "Solid");
+
+  // No reaction_names file exists for solid mechanisms: build the names from the
+  // stoichiometry (1-based OpenSMOKE indices of reversible reactions).
   const unsigned int nr = kineticsMap_->NumberOfReactions();
-  reaction_names_.resize(nr);
-  for (unsigned int j = 0; j < nr; j++) {
-    reaction_names_[j] = "R. " + std::to_string(j + 1);
-  }
+  std::vector<bool> reversible(nr, false);
+  for (unsigned int j : kineticsMap_->IndicesOfReversibleReactions())
+    if (j >= 1 && j <= nr) reversible[j - 1] = true;
+  reaction_names_ = KineticMapReaderUtils::ReactionNamesFromStoichiometry(
+      StoichiometricMatrixReactants(), StoichiometricMatrixProducts(), species_names_, reversible);
 
   BuildNameIndexMaps();
 

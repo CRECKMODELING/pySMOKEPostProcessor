@@ -8,6 +8,7 @@
 #include "source/classes/Soot.h"
 #include "source/classes/SpeciesClasses.h"
 #include "source/core/KineticMapReaderBase.h"
+#include "source/core/KineticMapReaderCondensed.h"
 #include "source/core/KineticMapReader_Gas.h"
 #include "source/core/KineticMapReader_Liquid.h"
 #include "source/core/KineticMapReader_Solid.h"
@@ -21,12 +22,6 @@ constexpr auto byref = py::return_value_policy::reference_internal;
 
 PYBIND11_MODULE(pySMOKEPostProcessor, m) {
   m.doc() = "Python Interface to the OpenSMOKEpp Graphical Post Processor";
-
-  py::enum_<Phase2Kind>(m, "Phase2Kind")
-      .value("None_", Phase2Kind::None)
-      .value("Surface", Phase2Kind::Surface)
-      .value("Liquid", Phase2Kind::Liquid)
-      .value("Solid", Phase2Kind::Solid);
 
   // Common read-only surface shared by every phase's kinetics reader (name<->index
   // lookups, real per-species MW, the optional SpeciesClasses/ReactionClasses
@@ -60,39 +55,35 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
       .def("speciesClassMembers", &KineticMapReaderBase::SpeciesClassMembers,
            py::call_guard<py::gil_scoped_release>())
       .def("mw", &KineticMapReaderBase::MW, py::arg("index"),
-           py::call_guard<py::gil_scoped_release>());
-
-  // stoichiometricMatrixReactants/Products return Eigen::SparseMatrix<double>,
-  // converted to scipy.sparse automatically by pybind11/eigen.h - replaces the
-  // from-scratch pySMOKEPostProcessor/maps/StoichiometricMap.py. Unused, but exists as
-  // stoichiometric matrix interface.
-  py::class_<KineticMapReader_Gas, KineticMapReaderBase>(m, "KineticMapReader_Gas")
-      .def("stoichiometricMatrixReactants",
-           &KineticMapReader_Gas::StoichiometricMatrixReactants,
            py::call_guard<py::gil_scoped_release>())
-      .def("stoichiometricMatrixProducts",
-           &KineticMapReader_Gas::StoichiometricMatrixProducts,
-           py::call_guard<py::gil_scoped_release>());
-
-  py::class_<KineticMapReader_Surface, KineticMapReaderBase>(m,
-                                                             "KineticMapReader_Surface")
-      .def("stoichiometricMatrixReactants",
-           &KineticMapReader_Surface::StoichiometricMatrixReactants,
+      // Eigen::SparseMatrix<double>, converted to scipy.sparse by pybind11/eigen.h
+      // (rows = reactions, cols = species) - available on every phase.
+      .def("stoichiometricMatrixReactants", &KineticMapReaderBase::StoichiometricMatrixReactants,
            py::call_guard<py::gil_scoped_release>())
-      .def("stoichiometricMatrixProducts",
-           &KineticMapReader_Surface::StoichiometricMatrixProducts,
+      .def("stoichiometricMatrixProducts", &KineticMapReaderBase::StoichiometricMatrixProducts,
            py::call_guard<py::gil_scoped_release>());
 
-  // Liquid/Solid: structurally verified only (no example data)
-  py::class_<KineticMapReader_Liquid, KineticMapReaderBase>(m, "KineticMapReader_Liquid");
-  py::class_<KineticMapReader_Solid, KineticMapReaderBase>(m, "KineticMapReader_Solid");
+  py::class_<KineticMapReader_Gas, KineticMapReaderBase>(m, "KineticMapReader_Gas");
+  py::class_<KineticMapReader_Surface, KineticMapReaderBase>(m, "KineticMapReader_Surface");
+
+  // Liquid/Solid: species partition (gas first, then condensed)
+  py::class_<KineticMapReaderCondensed, KineticMapReaderBase>(m, "KineticMapReaderCondensed")
+      .def("numberOfGasSpecies", &KineticMapReaderCondensed::NumberOfGasSpecies)
+      .def("numberOfCondensedSpecies", &KineticMapReaderCondensed::NumberOfCondensedSpecies)
+      .def("condensedSpeciesNames", &KineticMapReaderCondensed::CondensedSpeciesNames)
+      .def("materialName", &KineticMapReaderCondensed::MaterialName);
+  py::class_<KineticMapReader_Liquid, KineticMapReaderCondensed>(m, "KineticMapReader_Liquid");
+  py::class_<KineticMapReader_Solid, KineticMapReaderCondensed>(m, "KineticMapReader_Solid");
 
   py::class_<PostProcessorCore>(m, "PostProcessorCore")
       .def(py::init<>())
       .def("loadKinetics", &PostProcessorCore::LoadKinetics,
            py::arg("folder_name") = "kinetics", py::call_guard<py::gil_scoped_release>())
-      .def("readFileResults", &PostProcessorCore::ReadOutput,
-           py::arg("folder_name") = "Output", py::arg("isHeterogeneous") = false,
+      .def("readFileResults",
+           [](PostProcessorCore& self, const std::string& folder_name, const std::string& phase) {
+             return self.ReadOutput(folder_name, PhaseFromName(phase));
+           },
+           py::arg("folder_name") = "Output", py::arg("phase") = "gas",
            py::call_guard<py::gil_scoped_release>())
       .def("updateOutput", &PostProcessorCore::UpdateOutput, py::arg("folder_name"),
            py::call_guard<py::gil_scoped_release>())
@@ -102,13 +93,17 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::call_guard<py::gil_scoped_release>())
       .def("hasPhase2Kinetics", &PostProcessorCore::HasPhase2Kinetics,
            py::call_guard<py::gil_scoped_release>())
-      .def("phase2Kind", &PostProcessorCore::phase2Kind,
-           py::call_guard<py::gil_scoped_release>())
+      .def("phase", [](const PostProcessorCore& self) { return std::string(PhaseName(self.phase2Kind())); },
+           "Phase of the mechanism (and Output): gas, surface, liquid or solid")
       .def("gasKinetics", &PostProcessorCore::gasKinetics, byref,
            py::call_guard<py::gil_scoped_release>())
       .def("phase2Kinetics", &PostProcessorCore::phase2Kinetics, byref,
            py::call_guard<py::gil_scoped_release>())
       // --- OutputReader's read surface (kinetics-independent, see OutputReader.h) ---
+      .def("getMassOverM0Profile", &PostProcessorCore::GetMassOverM0Profile, py::arg("name"),
+           py::call_guard<py::gil_scoped_release>())
+      .def("independentVariableName", &PostProcessorCore::IndependentVariableName,
+           py::call_guard<py::gil_scoped_release>())
       .def("getSpeciesProfile", &PostProcessorCore::GetSpeciesProfile, py::arg("name"),
            py::arg("basis") = "mole", py::call_guard<py::gil_scoped_release>())
       .def("getIndependentVariableProfile",
@@ -128,7 +123,8 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
       .def("RateOfProductionAnalysis2D", &ROPA::RateOfProductionAnalysis2D,
            py::call_guard<py::gil_scoped_release>())  // TODO keyword arguments
       .def("fluxAnalysis", &ROPA::FluxAnalysis,
-           py::call_guard<py::gil_scoped_release>())  // No arguments
+           py::arg("heterogeneous_reactions") = false,
+           py::call_guard<py::gil_scoped_release>())
       .def("getReactionRates", &ROPA::GetReactionRates, py::arg("reaction_indices"),
            py::arg("sum_rates") = false, py::arg("heterogeneous_reactions") = false,
            py::call_guard<py::gil_scoped_release>())
@@ -173,8 +169,6 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::call_guard<py::gil_scoped_release>())
       .def("sumOfRates", &ROPA::sumOfRates, py::call_guard<py::gil_scoped_release>());
 
-  py::enum_<Phase>(m, "Phase").value("Gas", Phase::Gas).value("Surface", Phase::Surface);
-
   py::class_<SensitivityCalculator>(m, "Sensitivity")
       .def(py::init<>())
       .def("setResults", &SensitivityCalculator::SetResults, py::arg("data"),
@@ -196,8 +190,9 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::call_guard<py::gil_scoped_release>())
       .def("setUpperBound", &SensitivityCalculator::SetUpperBound, py::arg("upperBound"),
            py::call_guard<py::gil_scoped_release>())
-      .def("prepare", &SensitivityCalculator::Prepare, py::arg("phase") = Phase::Gas,
-           py::call_guard<py::gil_scoped_release>())
+      .def("prepare", [](SensitivityCalculator& self, const std::string& phase) {
+             self.Prepare(PhaseFromName(phase)); },
+           py::arg("phase") = "gas", py::call_guard<py::gil_scoped_release>())
       .def("sensitivityAnalysis", &SensitivityCalculator::Sensitivity_Analysis,
            py::arg("number_of_reactions") = 10, py::call_guard<py::gil_scoped_release>())
       .def("readSensitivityCoefficients",
@@ -213,6 +208,8 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
   py::class_<SpeciesClass>(m, "SpeciesClass")
       .def(py::init<>())
       .def("setResults", &SpeciesClass::SetResults, py::arg("data"),
+           py::call_guard<py::gil_scoped_release>())
+      .def("setPhases", &SpeciesClass::SetPhases, py::arg("heterogeneous"),
            py::call_guard<py::gil_scoped_release>())
       .def("speciesClassesAvailable", &SpeciesClass::speciesClassesAvailable,
            py::call_guard<py::gil_scoped_release>())
@@ -255,6 +252,8 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::arg("auto_prune_diagonal") = true,
            py::call_guard<py::gil_scoped_release>())
       .def("fluxByClass", &SpeciesClass::FluxByClass,
+           py::call_guard<py::gil_scoped_release>())
+      .def("elementalClassNames", &SpeciesClass::elementalClassNames,
            py::call_guard<py::gil_scoped_release>())
       .def("classNames", &SpeciesClass::classNames,
            py::call_guard<py::gil_scoped_release>())
@@ -327,6 +326,8 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::arg("min_section") = 1,
            py::arg("correlation_name") = "Kelesidis", py::arg("merge_tol") = 0.20,
            py::call_guard<py::gil_scoped_release>())
+      .def("volumeFractionOfSpecies", &Soot::VolumeFractionOfSpecies, py::arg("species"),
+           py::arg("min_section") = 5, py::call_guard<py::gil_scoped_release>())
       .def("averagedProfile", &Soot::AveragedProfile, py::arg("property"),
            py::arg("min_section") = 5, py::arg("weighting") = "mass",
            py::call_guard<py::gil_scoped_release>())

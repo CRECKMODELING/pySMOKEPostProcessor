@@ -112,3 +112,104 @@ void KineticMapReaderBase::BuildNameIndexMaps() {
     species_index_by_name_.emplace(species_names_[j], static_cast<int>(j));
   }
 }
+
+// ---- stoichiometry helpers, shared by every phase (via Stoichiometry()) ----
+  // BuildStoichiometricMatrix()/BuildReactionOrdersMatrix() are called only once,
+  // the first instance creates them and they exist aftwerwards.
+void KineticMapReaderBase::ReactionsAssociatedToSpecies(const unsigned int index,
+                                                        std::vector<unsigned int>& indices) const {
+  Stoichiometry().BuildStoichiometricMatrix();
+
+  for (int k = 0; k < Stoichiometry().stoichiometric_matrix_reactants().outerSize();
+       ++k) {
+    for (Eigen::SparseMatrix<double>::InnerIterator it(
+             Stoichiometry().stoichiometric_matrix_reactants(), k);
+         it; ++it)
+      if (it.col() == index) indices.push_back(it.row());
+  }
+  for (int k = 0; k < Stoichiometry().stoichiometric_matrix_products().outerSize();
+       ++k) {
+    for (Eigen::SparseMatrix<double>::InnerIterator it(
+             Stoichiometry().stoichiometric_matrix_products(), k);
+         it; ++it)
+      if (it.col() == index) indices.push_back(it.row());
+  }
+
+  std::sort(indices.begin(), indices.end());
+}
+
+void KineticMapReaderBase::IsReactantProduct(const unsigned int reaction_index,
+                                             double& netStoichiometry) const {
+  Stoichiometry().BuildStoichiometricMatrix();
+
+  std::vector<double> reactants_stoich;
+  std::vector<double> products_stoich;
+  std::vector<double> reactants_indices;
+  std::vector<double> products_indices;
+  std::vector<double> duplicate_species_indices;
+
+  Eigen::SparseMatrix<double> reactants = Stoichiometry().stoichiometric_matrix_reactants();
+  Eigen::SparseMatrix<double> products = Stoichiometry().stoichiometric_matrix_products();
+
+  for (int k = 0; k < reactants.outerSize(); ++k) {
+    for (Eigen::SparseMatrix<double>::InnerIterator it(reactants, k); it; ++it) {
+      if (it.row() == reaction_index) {
+        reactants_stoich.push_back(it.value());
+        reactants_indices.push_back(it.col());
+      }
+    }
+  }
+
+  for (int k = 0; k < products.outerSize(); ++k) {
+    for (Eigen::SparseMatrix<double>::InnerIterator it(products, k); it; ++it) {
+      if (it.row() == reaction_index) {
+        products_stoich.push_back(it.value());
+        products_indices.push_back(it.col());
+      }
+    }
+  }
+
+  std::sort(reactants_indices.begin(), reactants_indices.end());
+  std::sort(products_indices.begin(), products_indices.end());
+
+  std::vector<double> common_species(reactants_indices.size() + products_indices.size());
+  std::vector<double>::iterator it, end;
+
+  end = std::set_intersection(reactants_indices.begin(), reactants_indices.end(),
+                              products_indices.begin(), products_indices.end(),
+                              common_species.begin());
+
+  for (it = common_species.begin(); it != end; it++) duplicate_species_indices.push_back(*it);
+
+  if (reactants_indices.size() != 1) {
+    netStoichiometry = 1;
+  } else if (duplicate_species_indices.size() == 1) {
+    double idx = duplicate_species_indices[0];
+    int pos_r = 0;
+    int pos_p = 0;
+
+    std::vector<double>::iterator it_r = std::find(reactants_indices.begin(), reactants_indices.end(), idx);
+    if (it_r != reactants_indices.end()) pos_r = it_r - reactants_indices.begin();
+
+    std::vector<double>::iterator it_p = std::find(products_indices.begin(), products_indices.end(), idx);
+    if (it_r != products_indices.end()) pos_p = it_p - products_indices.begin();
+
+    netStoichiometry = -reactants_stoich[pos_r] + products_stoich[pos_p];
+  } else if (duplicate_species_indices.size() == 0) {
+    netStoichiometry = 1;
+  } else {
+    std::string msg = "Something is wrong with the reaction you are asking for!";
+    msg += "Reaction id: " + std::to_string(reaction_index);
+    throw std::invalid_argument(msg);
+  }
+}
+
+const Eigen::SparseMatrix<double>& KineticMapReaderBase::StoichiometricMatrixReactants() const {
+  Stoichiometry().BuildStoichiometricMatrix();
+  return Stoichiometry().stoichiometric_matrix_reactants();
+}
+
+const Eigen::SparseMatrix<double>& KineticMapReaderBase::StoichiometricMatrixProducts() const {
+  Stoichiometry().BuildStoichiometricMatrix();
+  return Stoichiometry().stoichiometric_matrix_products();
+}

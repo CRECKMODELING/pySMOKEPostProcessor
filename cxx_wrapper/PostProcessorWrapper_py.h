@@ -19,6 +19,7 @@
 #include "maps/TransportPropertiesMap_CHEMKIN.h"
 #include "maps/KineticsMap_CHEMKIN.h"
 #include "maps/FluxAnalysisMap.h"
+#include "maps/FluxAnalysisMap_Surface.h"
 #include "math/PhysicalConstants.h"
 #include "kernel/kinetics/KineticsUtilityFunctions.h"
 

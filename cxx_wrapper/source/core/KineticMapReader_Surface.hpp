@@ -59,16 +59,21 @@ bool KineticMapReader_Surface::Load(const std::string& folder_name) {
 
   // When constructing the thermo/kinetics surface maps, OpenSMOKEpp prints a
   // lot of (useless) stuff to stdout; send it to null for the duration of the call.
-  std::streambuf* old_buf = std::cout.rdbuf();
-  std::ofstream null_stream("/dev/null");
-  std::cout.rdbuf(null_stream.rdbuf());
+  {
+  KineticMapReaderUtils::StdoutSilencer silence;
 
   thermodynamicsMap_ = new OpenSMOKE::ThermodynamicsMap_Surface_CHEMKIN(ptree);
   kineticsMap_ = new OpenSMOKE::KineticsMap_Surface_CHEMKIN(*thermodynamicsMap_, ptree);
 
-  std::cout.rdbuf(old_buf);
+  }
 
   species_names_ = thermodynamicsMap_->NamesOfSpecies();
+
+  // Indices run over the whole gas + site + bulk numbering of the surface thermo map.
+  KineticMapReaderUtils::ReadSpeciesClassesBlock(
+      ptree, thermodynamicsMap_->NumberOfSpecies(), species_class_names_,
+      species_class_members_, species_to_class_);
+  has_species_classes_ = !species_class_names_.empty();
 
   has_reaction_classes_ = KineticMapReaderUtils::ReadReactionClassesBlock(
       ptree, kineticsMap_->NumberOfReactions(), reaction_main_class_, reaction_sub_class_);
@@ -85,100 +90,6 @@ bool KineticMapReader_Surface::Load(const std::string& folder_name) {
 
 double KineticMapReader_Surface::MW(unsigned int index) const { return thermodynamicsMap_->MW(index); }
 
-void KineticMapReader_Surface::ReactionsAssociatedToSpecies(const unsigned int index,
-                                                             std::vector<unsigned int>& indices) const {
-  kineticsMap_->stoichiometry().BuildStoichiometricMatrix();
 
-  for (int k = 0; k < kineticsMap_->stoichiometry().stoichiometric_matrix_reactants().outerSize();
-       ++k) {
-    for (Eigen::SparseMatrix<double>::InnerIterator it(
-             kineticsMap_->stoichiometry().stoichiometric_matrix_reactants(), k);
-         it; ++it)
-      if (it.col() == index) indices.push_back(it.row());
-  }
-  for (int k = 0; k < kineticsMap_->stoichiometry().stoichiometric_matrix_products().outerSize();
-       ++k) {
-    for (Eigen::SparseMatrix<double>::InnerIterator it(
-             kineticsMap_->stoichiometry().stoichiometric_matrix_products(), k);
-         it; ++it)
-      if (it.col() == index) indices.push_back(it.row());
-  }
 
-  std::sort(indices.begin(), indices.end());
-}
 
-void KineticMapReader_Surface::IsReactantProduct(const unsigned int reaction_index,
-                                                 double& netStoichiometry) const {
-  kineticsMap_->stoichiometry().BuildStoichiometricMatrix();
-
-  std::vector<double> reactants_stoich;
-  std::vector<double> products_stoich;
-  std::vector<double> reactants_indices;
-  std::vector<double> products_indices;
-  std::vector<double> duplicate_species_indices;
-
-  Eigen::SparseMatrix<double> reactants = kineticsMap_->stoichiometry().stoichiometric_matrix_reactants();
-  Eigen::SparseMatrix<double> products = kineticsMap_->stoichiometry().stoichiometric_matrix_products();
-
-  for (int k = 0; k < reactants.outerSize(); ++k) {
-    for (Eigen::SparseMatrix<double>::InnerIterator it(reactants, k); it; ++it) {
-      if (it.row() == reaction_index) {
-        reactants_stoich.push_back(it.value());
-        reactants_indices.push_back(it.col());
-      }
-    }
-  }
-
-  for (int k = 0; k < products.outerSize(); ++k) {
-    for (Eigen::SparseMatrix<double>::InnerIterator it(products, k); it; ++it) {
-      if (it.row() == reaction_index) {
-        products_stoich.push_back(it.value());
-        products_indices.push_back(it.col());
-      }
-    }
-  }
-
-  std::sort(reactants_indices.begin(), reactants_indices.end());
-  std::sort(products_indices.begin(), products_indices.end());
-
-  std::vector<double> common_species(reactants_indices.size() + products_indices.size());
-  std::vector<double>::iterator it, end;
-
-  end = std::set_intersection(reactants_indices.begin(), reactants_indices.end(),
-                              products_indices.begin(), products_indices.end(),
-                              common_species.begin());
-
-  for (it = common_species.begin(); it != end; it++) duplicate_species_indices.push_back(*it);
-
-  if (reactants_indices.size() != 1) {
-    netStoichiometry = 1;
-  } else if (duplicate_species_indices.size() == 1) {
-    double idx = duplicate_species_indices[0];
-    int pos_r = 0;
-    int pos_p = 0;
-
-    std::vector<double>::iterator it_r = std::find(reactants_indices.begin(), reactants_indices.end(), idx);
-    if (it_r != reactants_indices.end()) pos_r = it_r - reactants_indices.begin();
-
-    std::vector<double>::iterator it_p = std::find(products_indices.begin(), products_indices.end(), idx);
-    if (it_r != products_indices.end()) pos_p = it_p - products_indices.begin();
-
-    netStoichiometry = -reactants_stoich[pos_r] + products_stoich[pos_p];
-  } else if (duplicate_species_indices.size() == 0) {
-    netStoichiometry = 1;
-  } else {
-    std::string msg = "Something is wrong with the reaction you are asking for!";
-    msg += "Reaction id: " + std::to_string(reaction_index);
-    throw std::invalid_argument(msg);
-  }
-}
-
-const Eigen::SparseMatrix<double>& KineticMapReader_Surface::StoichiometricMatrixReactants() const {
-  kineticsMap_->stoichiometry().BuildStoichiometricMatrix();
-  return kineticsMap_->stoichiometry().stoichiometric_matrix_reactants();
-}
-
-const Eigen::SparseMatrix<double>& KineticMapReader_Surface::StoichiometricMatrixProducts() const {
-  kineticsMap_->stoichiometry().BuildStoichiometricMatrix();
-  return kineticsMap_->stoichiometry().stoichiometric_matrix_products();
-}

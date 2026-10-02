@@ -35,7 +35,7 @@
 |                                                                         |
 \*-----------------------------------------------------------------------*/
 
-SensitivityDataReader::SensitivityDataReader(Phase phase) : phase_(phase) {}
+SensitivityDataReader::SensitivityDataReader(Phase2Kind phase) : phase_(phase) {}
 
 SensitivityDataReader::~SensitivityDataReader(void) {}
 
@@ -53,7 +53,7 @@ void SensitivityDataReader::SetResults(PostProcessorCore* data) {
 
 void SensitivityDataReader::ReadParentFile() {
   boost::filesystem::path path_results;
-  if (phase_ == Phase::Surface) {
+  if (phase_ == Phase2Kind::Surface) {
     path_results = data_->path_folder_results_ / "Sensitivities.Surface.xml";
   } else {
     path_results = data_->path_folder_results_ / "Sensitivities.xml";
@@ -97,6 +97,10 @@ void SensitivityDataReader::ReadParentFile() {
 
     stream >> number_of_points_;
   }
+  // One coefficient row is written per Output.xml profile point, so the profile length is
+  // the reference. The <points> counter is not reliable: the droplet solver never
+  // initialises it (Mannaggia a Locaspi).
+  number_of_points_ = static_cast<unsigned int>(data_->number_of_abscissas_);
 
   // Memory allocation
   coefficients_.resize(number_of_parameters_);
@@ -108,9 +112,22 @@ void SensitivityDataReader::ReadParentFile() {
   {
     unsigned int NR;
     std::vector<std::string> reaction_strings;
-    if (phase_ == Phase::Surface) {
+    if (phase_ == Phase2Kind::Surface) {
       NR = data_->kineticsMapSurfaceXML->NumberOfReactions();
       reaction_strings = data_->reaction_strings_heterogeneous_;
+    } else if (phase_ == Phase2Kind::Liquid || phase_ == Phase2Kind::Solid) {
+      if (data_->phase2Kind() != phase_) {
+        throw std::invalid_argument(std::string("Sensitivity on ") + PhaseName(phase_) +
+                                    " kinetics requires kinetics." + PhaseName(phase_) +
+                                    ".xml to be loaded");
+      }
+      NR = data_->phase2Kinetics()->NumberOfReactions();
+      reaction_strings = data_->reaction_strings_heterogeneous_;
+      if (number_of_parameters_ != NR) {
+        throw std::invalid_argument("Sensitivities.xml has " + std::to_string(number_of_parameters_) +
+                                    " parameters but the mechanism has " + std::to_string(NR) +
+                                    " reactions");
+      }
     } else {
       NR = data_->kineticsMapXML->NumberOfReactions();
       reaction_strings = data_->reaction_strings_;
@@ -130,7 +147,7 @@ void SensitivityDataReader::ReadParentFile() {
         // Fall-off/CABR reactions only exist in the gas-phase
         // Technically, surface has like coverage, stick, etc...
         // This should not matter for liquid & solid
-        if (phase_ == Phase::Gas) {
+        if (phase_ == Phase2Kind::None) {
           if (local_index <= data_->kineticsMapXML->NumberOfFallOffReactions()) {
             unsigned int global_index =
                 data_->kineticsMapXML->IndicesOfFalloffReactions()[local_index - 1];
@@ -157,7 +174,7 @@ void SensitivityDataReader::ReadParentFile() {
 
 void SensitivityDataReader::ReadFromChildFile(const std::string name) {
   std::string local_name;
-  if (phase_ == Phase::Surface) {
+  if (phase_ == Phase2Kind::Surface) {
     local_name = "Sensitivities.Surface." + name + ".xml";
   } else {
     local_name = "Sensitivities." + name + ".xml";
@@ -168,25 +185,26 @@ void SensitivityDataReader::ReadFromChildFile(const std::string name) {
     boost::filesystem::path path_file = data_->path_folder_results_ / local_name;
     boost::property_tree::read_xml((path_file).string(), ptree);
   } catch (...) {
-    std::cout << " The file named: " << local_name
-              << " it is not present in the output folder select another specie."
-              << std::endl;
-    exit(-1);
+    throw std::invalid_argument("The file named " + local_name +
+                                " is not present in the output folder: select another species");
   }
 
   boost::optional<boost::property_tree::ptree&> child =
       ptree.get_child_optional("opensmoke.coefficients");
 
   if (!child) {
-    std::cout << "Corrupted xml file: missing the coefficients leaf" << std::endl;
-    exit(-1);
+    throw std::invalid_argument("Corrupted xml file: missing the coefficients leaf in " + local_name);
   } else {
     std::stringstream stream;
     stream.str(ptree.get<std::string>("opensmoke.coefficients"));
 
     for (unsigned int i = 0; i < number_of_points_; i++)
       for (unsigned int j = 0; j < number_of_parameters_; j++)
-        stream >> coefficients_[j][i];
+        if (!(stream >> coefficients_[j][i]))
+          throw std::invalid_argument("The coefficients of " + local_name +
+                                      " do not match the Output.xml profile length (" +
+                                      std::to_string(number_of_points_) + " points x " +
+                                      std::to_string(number_of_parameters_) + " parameters)");
   }
 
   for (unsigned int j = 0; j < number_of_variables_; j++)
@@ -203,9 +221,13 @@ void SensitivityDataReader::ReadFromChildFile(const std::string name) {
     variable_ = data_->additional[data_->index_velocity];
   else if (name == "mass-flow-rate")
     variable_ = data_->additional[data_->index_mass_flow_rate];
-  else {
+  else if (phase_ == Phase2Kind::Liquid || phase_ == Phase2Kind::Solid) {
+    // The solvers' coefficients are d(m_i/m0)/dparameter: normalise against m_i/m0
+    variable_ = data_->mass_over_m0[data_->SpeciesIndexFromName(name)];
+  } else {
     // recognizing the global index of species
-    unsigned int species_index;
+    unsigned int species_index = 0;
+    bool found = false;
     // IMPORTANT NOTE: we should put a try/catch here, right now I'm only performing
     // sensitivity on gas-phase species, I'm surely not interested in surface ones, but I
     // think I am actually interested in the bulk masses sensitivities. So - eventually -
@@ -213,8 +235,10 @@ void SensitivityDataReader::ReadFromChildFile(const std::string name) {
     for (unsigned int j = 0; j < data_->string_list_massfractions_sorted.size(); j++)
       if (name == data_->string_list_massfractions_sorted[j]) {
         species_index = data_->sorted_index[j];
+        found = true;
         break;
       }
+    if (!found) throw std::invalid_argument("Unknown sensitivity target: " + name);
 
     // from mass to mole fractions (only performed on gas-phase species)
     for (unsigned int i = 0; i < number_of_points_; i++)

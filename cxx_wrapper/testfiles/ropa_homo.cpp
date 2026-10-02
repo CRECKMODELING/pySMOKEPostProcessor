@@ -9,7 +9,7 @@ int main(int argc, char** argv)
     const std::string output_folder = std::string(PYSMOKE_EXAMPLES_DATA_DIR) + "/ROPA/Output";
 
     PostProcessorCore profiles_db;
-    bool dummy = profiles_db.ReadOutput(output_folder, false);
+    bool dummy = profiles_db.ReadOutput(output_folder, Phase2Kind::None);
     dummy = profiles_db.LoadKinetics(mechanism_folder);
 
     // Sensitivities sensi;

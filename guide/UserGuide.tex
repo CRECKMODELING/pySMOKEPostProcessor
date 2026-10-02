@@ -318,7 +318,7 @@ Every entry links to its full description later in this part.
 \textbf{Call} & \textbf{Purpose} \\
 \midrule
 \endhead
-\pkg{PostProcessor(kineticFolder, outputFolder, isHeterogeneous)} & construct; either input alone is enough for the methods that need only that one \\
+\pkg{PostProcessor(kineticFolder, outputFolder, heterogeneous\_phase)} & construct; either input alone is enough for the methods that need only that one \\
 \pkg{.updateOutput(outputFolder)} & re-point at a new \pkg{Output.xml}, same mechanism, no re-parse \\
 \pkg{.getSpeciesProfile(name, basis, as\_dataframe)} & raw species mass/mole-fraction profile \\
 \pkg{.getIndependentVariableProfile(as\_dataframe)} & time / spatial coordinate profile \\
@@ -378,7 +378,7 @@ Every entry links to its full description later in this part.
 The main entry point of the package. Every method in this chapter (unless
 stated otherwise) is a method of this class.
 
-\pymethod{PostProcessor(kineticFolder=None, outputFolder=None, isHeterogeneous=None)}
+\pymethod{PostProcessor(kineticFolder=None, outputFolder=None, heterogeneous_phase=None)}
 
 Constructs a post-processor around a mechanism and/or a simulation output.
 Buildable from kinetics only, output only, or both --- calling a method that
@@ -387,14 +387,19 @@ needs an input that was not supplied raises a \pkg{RuntimeError}.
 \begin{params}
 \item \pkg{kineticFolder} (\textit{str}, optional) --- path to the folder
   containing \pkg{kinetics.xml} (and, if present, the coupled
-  \pkg{kinetics.surface.xml}, autodetected).
+  \pkg{kinetics.surface.xml}, \pkg{kinetics.liquid.xml} or
+  \pkg{kinetics.solid.xml}; the phase is read from which one is there, and more
+  than one is an error).
 \item \pkg{outputFolder} (\textit{str}, optional) --- path to the folder
   containing the simulation's \pkg{Output.xml}.
-\item \pkg{isHeterogeneous} (\textit{bool}, optional) --- forces
-  gas+surface handling. Only needed when constructing from
-  \pkg{outputFolder} alone (no \pkg{kineticFolder}), since the
-  heterogeneous/homogeneous distinction is otherwise auto-detected from the
-  presence of \pkg{kinetics.surface.xml}.
+\item \pkg{heterogeneous\_phase} (\textit{str}, optional) --- \pkg{None}
+  (gas only, default), \pkg{"surface"}, \pkg{"liquid"} or \pkg{"solid"}. It
+  states the layout of the \pkg{Output.xml}, which is not guessed (the liquid
+  droplet and the solid BioSMOKE runs write the same \texttt{<Type>}). Only
+  needed when constructing from \pkg{outputFolder} alone; with a
+  \pkg{kineticFolder} the phase comes from the kinetics files, and a
+  contradicting value raises a \pkg{ValueError}. A mismatching
+  \pkg{Output.xml} raises an error naming the species tags it found.
 \end{params}
 
 \vspace{1mm}\noindent\textbf{Key attributes set on the instance:}
@@ -408,12 +413,11 @@ needs an input that was not supplied raises a \pkg{RuntimeError}.
   \pkg{reactionIndexFromName(name)}, \pkg{formattedReactionNameFromIndex(i)}.
 \item \pkg{kmhet} --- the phase-2 kinetic map reader (surface, liquid or
   solid), if the mechanism has one, else \pkg{None}.
-\item \pkg{isHeterogeneous} (\textit{bool}) --- \pkg{True} specifically when
-  the loaded mechanism has a \emph{surface} phase-2 (a liquid/solid phase-2
-  leaves this \pkg{False}); \pkg{SensitivityAnalysis\_Surface} branches on
-  this flag internally, and it is otherwise a convenient guard for user code
-  deciding whether to pass \pkg{heterogeneous\_reactions=True} to ROPA
-  methods.
+\item \pkg{heterogeneous\_phase} --- the resolved phase: \pkg{None},
+  \pkg{"surface"}, \pkg{"liquid"} or \pkg{"solid"}.
+\item \pkg{isSurface} (\textit{bool}) --- \pkg{True} specifically for a
+  \emph{surface} phase-2, for surface-specific code paths (\pkg{False} for
+  gas, liquid and solid).
 \item \pkg{soot} --- C++ \pkg{Soot} widget, always present once both
   kinetics and output are loaded; \pkg{soot.sootAvailable()} tells whether
   the mechanism actually has a \pkg{<SootProperties>} block.
@@ -500,7 +504,7 @@ mechanism.
   species $\times$ timestep loops) name resolution.
 \item \pkg{heterogeneous\_reactions} (\textit{bool}) --- run the ROPA on the
   surface reaction set instead of the gas one, for a coupled gas+surface
-  mechanism (requires \pkg{pp.isHeterogeneous}); not supported together with
+  mechanism (requires a phase-2 mechanism, \pkg{pp.heterogeneous\_phase}); not supported together with
   \pkg{two\_dimensions=True}, and \pkg{mass\_ropa} is not supported together
   with this.
 \end{params}
@@ -1459,14 +1463,14 @@ fdi = rc.FDI(sorted_dfs, fditype="global")
 
 Constructing a \pkg{PostProcessor} on a coupled mechanism auto-detects the
 surface phase (from \pkg{kinetics.surface.xml}) and sets
-\pkg{pp.isHeterogeneous}; ROPA and Sensitivity calls additionally take their
+\pkg{pp.heterogeneous\_phase="surface"} (and \pkg{pp.isSurface}); ROPA and Sensitivity calls additionally take their
 own \pkg{heterogeneous\_reactions}/\pkg{heterogeneous\_sensitivity} flag to
 pick which side of the coupled mechanism (gas or surface) the call applies
 to:
 
 \begin{lstlisting}[language=Python]
 pp = PostProcessor(kineticFolder, outputFolder)   # kinetics.surface.xml auto-detected
-assert pp.isHeterogeneous
+assert pp.isSurface
 
 gas_ropa = pp.RateOfProductionAnalysis("CH4", ropa_type="global",
                                         heterogeneous_reactions=False)
@@ -1539,7 +1543,7 @@ pySMOKEdev/
   surface/liquid ROPA folded into one class, selected by a
   \pkg{heterogeneous\_reactions} bool argument rather than a subclass),
   \pkg{Sensitivity}, \pkg{SpeciesClass}, \pkg{ReactionClass}, \pkg{Soot}, and
-  the \pkg{Phase} / \pkg{Phase2Kind} enums. All bound methods release the
+  phase names (\pkg{gas}/\pkg{surface}/\pkg{liquid}/\pkg{solid}); the C++ phase enum is not exposed. All bound methods release the
   GIL during the C++ call. These are thin bindings over the OpenSMOKE++ core
   algorithms --- essentially no business logic lives in the \pkg{.cpp} file
   itself.
@@ -1771,7 +1775,7 @@ ever matters in practice: thread the reaction index through
 \pkg{Sensitivities\_Database\_Surface} no longer exist as separate classes
 --- gas/surface ROPA is now one \pkg{ROPA} class selected by a
 \pkg{heterogeneous\_reactions} bool, and gas/surface sensitivity is one
-\pkg{SensitivityCalculator} class selected by \pkg{Prepare(Phase)}. Kept
+\pkg{SensitivityCalculator} class selected by \pkg{Prepare(Phase2Kind)}. Kept
 here because the bug that motivated the pre-merge classes' \emph{plain}
 (\pkg{public}), deliberately \emph{not} \pkg{virtual}, inheritance is a
 general pybind11 trap worth remembering if inheritance is reintroduced

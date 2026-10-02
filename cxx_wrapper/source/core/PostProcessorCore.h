@@ -46,13 +46,8 @@
 #include "KineticMapReader_Surface.h"
 #include "OutputReader.h"
 
-// A mechanism has gas + at most one heterogeneous phase kinetics,
-// OpenSMOKE (v0.24) gives an error at mechanism compilation time
-// if two heterogeneous phases are selected.
-// LoadKinetics auto-detects this by which kinetics file is present 
-// (kinetics.surface.xml / kinetics.liquid.xml / kinetics.solid.xml)
-// and records which one here.
-enum class Phase2Kind { None, Surface, Liquid, Solid };
+// (Phase2Kind - the heterogeneous phase of a mechanism, and of its Output - is defined in
+// OutputReader.h)
 
 // This is the main working class in the C++ part of the PostProcessor.
 // All fields are publicly accessible
@@ -85,7 +80,9 @@ class PostProcessorCore : public OutputReader {
   // Hide the base versions so calls through a PostProcessorCore also run
   // ValidateConsistency() once both sides are loaded. 
   // Every call passes through a PostProcessorCore*, never an OutputReader*
-  bool ReadOutput(const std::string& folder_name, bool isHeterogeneous);
+  // `phase` states the layout of the Output (None = gas). It must agree with the phase of
+  // the loaded kinetics (checked in ValidateConsistency, whichever is loaded first).
+  bool ReadOutput(const std::string& folder_name, Phase2Kind phase);
   bool UpdateOutput(const std::string& folder_name);
 
   bool HasKinetics() const { return is_kinetics_available_; }
@@ -120,6 +117,11 @@ class PostProcessorCore : public OutputReader {
 
   void ReactionsAssociatedToSpecies_Surface(const unsigned int index, std::vector<unsigned int>& indices);
   void isReactantProduct_Surface(const unsigned int reaction_index, double& netStoichiometry);
+
+  // Net surface reaction rates (1-based, as GiveMeReactionRates) at abscissa point `index`,
+  // from the stored gas mass fractions / site fractions; bulk activities are 1.
+  // Requires surface kinetics + a heterogeneous output.
+  void SurfaceReactionRatesAt(const unsigned int index, OpenSMOKE::OpenSMOKEVectorDouble& r);
 
   std::string name_reactions_;
   std::vector<std::string> reaction_strings_;

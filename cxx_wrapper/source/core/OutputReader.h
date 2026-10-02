@@ -46,18 +46,55 @@
 // kinetics*.xml, which is what allows UpdateOutput to exist.
 // PostProcessors may be built using Output.xml only if profiles are the
 // required variable. It is recommended to build with kinetics anyway.
+// A mechanism has gas + at most one heterogeneous phase kinetics,
+// OpenSMOKE (v0.24) gives an error at mechanism compilation time
+// if two heterogeneous phases are selected.
+// LoadKinetics auto-detects this by which kinetics file is present 
+// (kinetics.surface.xml / kinetics.liquid.xml / kinetics.solid.xml)
+// and records which one here.
+enum class Phase2Kind { None, Surface, Liquid, Solid };
+
+// The phase as a name: "gas" (None), "surface", "liquid", "solid". This is the only form in
+// which the phase crosses to Python (the enum itself is not exposed).
+inline const char* PhaseName(const Phase2Kind phase) {
+  switch (phase) {
+    case Phase2Kind::Surface: return "surface";
+    case Phase2Kind::Liquid: return "liquid";
+    case Phase2Kind::Solid: return "solid";
+    default: return "gas";
+  }
+}
+inline Phase2Kind PhaseFromName(const std::string& name) {
+  if (name == "gas") return Phase2Kind::None;
+  if (name == "surface") return Phase2Kind::Surface;
+  if (name == "liquid") return Phase2Kind::Liquid;
+  if (name == "solid") return Phase2Kind::Solid;
+  throw std::invalid_argument("Unknown phase \"" + name +
+                              "\": use gas, surface, liquid or solid");
+}
+
+// The same value says which species layout the Output.xml of that mechanism carries. It is
+// always stated using the phase: from the kinetics folder when there is one,
+// else from PostProcessor's heterogeneous_phase argument. 
+// The layouts differ in the species tags the solvers write:
+//   None    (gas)  <mass-fractions>             gas species mass fractions
+//   Surface <gas-mass-fractions> + <surface-moles-fractions> + <bulk-masses>
+//   Liquid  <mass-fractions> + trailing <mass>  gas+liquid species (gas columns are 0,
+//                                               liquid columns = liquid mass fractions);
+//                                               <mass> = absolute kg per species
+//   Solid   <mass> only                         gas+solid species, columns = mass_i/m0
 class OutputReader {
  public:
   OutputReader(void);
   ~OutputReader(void);
 
-  bool ReadOutput(const std::string& folder_name, bool isHeterogeneous);
+  bool ReadOutput(const std::string& folder_name, Phase2Kind phase);
 
-  // Re-reads a different Output.xml, reusing the heterogeneity mode of the
+  // Re-reads a different Output.xml, reusing the layout of the
   // last ReadOutput call. Requires ReadOutput to have already succeeded once.
   bool UpdateOutput(const std::string& folder_name);
 
-  void Prepare();
+  void Prepare(const std::string& species_tag = "mass-fractions");
   void PrepareHeterogeneous();
 
   void SpeciesCoarsening(const double threshold);
@@ -73,9 +110,15 @@ class OutputReader {
   std::pair<std::vector<double>, std::vector<double>> GetSpeciesProfile(
       const std::string& name, const std::string& basis) const;
 
+  // Liquid/Solid layouts: (independent_variable, mass_i/m0) for one species (see mass_over_m0).
+  std::pair<std::vector<double>, std::vector<double>> GetMassOverM0Profile(
+      const std::string& name) const;
+
   // additional[0] column, corresponding to either time or axial coordinate.
   // This is the column you work with when calling local/region ROPA/Sensitivity.
   const std::vector<double>& GetIndependentVariableProfile() const;
+  // Header of that column as written in <additional>, e.g. "time [s]".
+  const std::string& IndependentVariableName() const { return string_list_additional.at(0); }
 
   // Looks up a named <additional> column.
   // Shared implementation for functions like GetTemperatureProfile,
@@ -127,6 +170,18 @@ class OutputReader {
   unsigned int number_of_surface_species;
   unsigned int number_of_bulk_species;
 
+  // Liquid/Solid layouts only. mass_over_m0[i][point] = mass of species i (all species,
+  // gas first then condensed) / initial condensed-phase mass, i.e. the variable the
+  // solvers' sensitivity coefficients refer to. Liquid: from the <mass> block with m0 =
+  // total liquid mass at the first point. Solid: already the profile column (m0 itself is
+  // not stored in Output.xml).
+  std::vector<std::vector<double>> mass_over_m0;
+  double initial_condensed_mass_;  // m0 [kg] (liquid); 1 for solid (not available)
+  Phase2Kind phase() const { return phase_; }
+  bool IsCondensedPhase() const {
+    return phase_ == Phase2Kind::Liquid || phase_ == Phase2Kind::Solid;
+  }
+
   std::vector<double> mw_species_;  
                 // Note: for now, saving only the gas-phase molecular weights.
                 // Since surface species are already saved in molar fractions, and
@@ -143,11 +198,11 @@ class OutputReader {
   // no need to duplicate.
   boost::filesystem::path path_folder_results_;
 
-  // Remembered from the last ReadOutput call so UpdateOutput doesn't need the
-  // caller to repeat it, and so PostProcessorCore can pass it consistently.
-  bool is_mechanism_heterogeneous_;
 
  private:
+  Phase2Kind phase_;
+  void RequireTags(Phase2Kind phase) const;  // clear error if the file is another layout
+  void PrepareCondensed();  // post-step of Prepare() for the liquid layout
   bool is_output_available_;
 
   // Species names in original (unsorted) declaration order - i.e. the same

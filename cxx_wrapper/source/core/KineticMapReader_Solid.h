@@ -37,21 +37,20 @@
 #ifndef KINETICMAPREADER_SOLID_H
 #define KINETICMAPREADER_SOLID_H
 
-#include "KineticMapReaderBase.h"
+#include "KineticMapReaderCondensed.h"
 
 // Solid-phase kinetics reader: kinetics.solid.xml 
 // Two hard asymmetries vs. every other phase:
-//  - No reaction-names file exists for solid mechanisms, so reaction_names_
-//    is synthesized ("Reaction #1", "Reaction #2", ...) instead of read from
-//    a file - a missing *cosmetic* file degrades gracefully rather than
-//    blocking construction, since nothing downstream needs the human name.
+//  - No reaction-names file exists for solid mechanisms (Reaction_Tables_Solid.out
+//    truncates long names with "..."), so reaction_names_ is built from the
+//    mechanism's own stoichiometric matrices ("CELL=>CELLA", "A=>0.5B+C", ...).
 //  - OpenSMOKEpp's KineticsMap_Solid_CHEMKIN has no RateOfProductionAnalysis
 //    primitive at all (a hard OpenSMOKEpp limitation, out of scope to patch),
 //    so has_ropa_ is always false and there is deliberately no ROPA_Solid
 //    widget anywhere in this codebase - not a runtime-guarded feature, an
 //    absent one.
 // @Riccardo a te l'onore
-class KineticMapReader_Solid : public KineticMapReaderBase {
+class KineticMapReader_Solid : public KineticMapReaderCondensed {
  public:
   KineticMapReader_Solid();
   ~KineticMapReader_Solid();
@@ -62,8 +61,12 @@ class KineticMapReader_Solid : public KineticMapReaderBase {
   OpenSMOKE::KineticsMap_Solid_CHEMKIN* kineticsMap() const { return kineticsMap_; }
 
   double MW(unsigned int index) const override;
+  OpenSMOKE::StoichiometricMap& Stoichiometry() const override { return kineticsMap_->stoichiometry(); }
+
+
 
  private:
+
   OpenSMOKE::ThermodynamicsMap_Solid_CHEMKIN* thermodynamicsMap_;
   OpenSMOKE::KineticsMap_Solid_CHEMKIN* kineticsMap_;
 };

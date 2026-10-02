@@ -48,10 +48,30 @@ class SpeciesClass {
   // Checks if the SpeciesClasses block is actually available
   bool speciesClassesAvailable() const { return species_classes_available_; }
 
+  // --- gas / heterogeneous (surface) mode ------------------------------------
+  // heterogeneous = false (default): species are the gas ones, classes come from kinetics.xml
+  // heterogeneous = true: species are gas + site + bulk (the surface thermo map order),
+  // and the surface reactions are used for the fluxes. Classes are the surface
+  // <SpeciesClasses> (kinetics.surface.xml) plus the gas ones (kinetics.xml): 
+  // Whichever phase has no classified species at all is gathered in a
+  // single synthetic class ("GAS" if kinetics.xml has no block, "BULK"); partially
+  // classified phases keep their unclassified species out, as in the gas mode.
+  // Call before anything else that depends on the classes.
+  void SetPhases(const bool heterogeneous);
+
+
   // --- class-wise elemental distribution along the whole abscissa ------------
   // For every class k and abscissa point i, accumulates the moles of the given
   // element carried by that class (per unit mass of mixture). normalize = true
-  // rescales every abscissa column so the classes sum to one (it always should for gas-only).
+  // rescales every abscissa column by the element moles of ALL species, so the values are the
+  // fraction of the overall atoms of the element carried by each class. Species that belong
+  // to no class are not dropped: if they carry the element they form an extra "UNCLASSIFIED"
+  // class, so the columns always sum to one. The class names matching the values are
+  // elementalClassNames() (classNames() are the mechanism's classes only).
+  // Heterogeneous mode: moles of element per m2 of surface (gas: rho*omega/(MW*A/V),
+  // site: Z*Gamma, bulk: massBulk/MW). NB: bulk masses are totals [kg], so the bulk term is NOT
+  // on the per-m2 basis of the other two; the Python entry points are disabled for surface
+  // until this is reworked.
   void ElementalDistribution(const std::string element, const bool normalize = false);
 
   // --- per-species elemental distribution ---
@@ -94,6 +114,10 @@ class SpeciesClass {
   void FluxByClass();
 
   inline const std::vector<std::string>& classNames() const { return class_names_; }
+  // Names matching the rows of elementalFractions() (classNames() + "UNCLASSIFIED" if used)
+  inline const std::vector<std::string>& elementalClassNames() const {
+    return elemental_class_names_;
+  }
   inline const std::vector<int>& speciesToClass() const { return species_to_class_; }
 
   inline const std::vector<double>& abscissa() const { return abscissa_; }
@@ -125,9 +149,12 @@ class SpeciesClass {
  protected:
   void ReadSpeciesClasses();
   unsigned int ElementIndex(const std::string& element) const;
+  const Eigen::MatrixXd& AtomicComposition() const;
 
   PostProcessorCore* data_;
   bool species_classes_available_;  // Boolean flag
+  std::vector<std::string> elemental_class_names_;
+  bool heterogeneous_;              // gas + surface species/reactions (see SetPhases)
 
   std::vector<std::string> class_names_;  // Class names (e.g. SOOT-X, AROMATICS, C2, etc)
   std::vector<std::vector<unsigned int>> class_species_;  

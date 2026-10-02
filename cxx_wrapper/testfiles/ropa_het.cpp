@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
       std::string(PYSMOKE_EXAMPLES_DATA_DIR) + "/Surface_Data/Output";
 
   PostProcessorCore profiles_db;
-  bool dummy = profiles_db.ReadOutput(output_folder, true);
+  bool dummy = profiles_db.ReadOutput(output_folder, Phase2Kind::Surface);
   dummy = profiles_db.LoadKinetics(mechanism_folder);
 
   const unsigned int N_rxns = 5;

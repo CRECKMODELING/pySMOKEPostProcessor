@@ -6,8 +6,6 @@ from .soot_utilities.psd import compute_psd
 from .pySMOKEPostProcessor import (
     ROPA,
     PostProcessorCore,
-    Phase,
-    Phase2Kind,
     Sensitivity,
     SpeciesClass,
     Soot,
@@ -36,43 +34,72 @@ class PostProcessor:
         km: KineticMapReader_Gas (pybind object) once kinetics is loaded, else None.
         kmhet: whichever phase-2 kinetics reader is loaded - KineticMapReader_Surface/
             _Liquid/_Solid - else None.
-        isHeterogeneous: True when the loaded mechanism has a *surface* phase
-            specifically (existing call sites, e.g. RateOfProductionAnalysis_Surface,
-            branch on this to mean "use the *_Surface widgets"); a Liquid/Solid
-            phase-2 leaves this False. Use db.phase2Kind() for the general case.
-            # TODO this should be extended/modified for Liquid/Solid
+        heterogeneous_phase: None (gas only), "surface", "liquid" or "solid": the phase-2 of
+            this PostProcessor. With a kineticFolder it is read from which
+            kinetics.{surface,liquid,solid}.xml the folder contains; without one it is the
+            heterogeneous_phase argument.
+        isSurface: True only when the phase-2 is *surface* (False for gas, liquid and solid).
+            For the code paths that exist for the surface phase specifically.
+
+    Note on liquid/solid outputs: they list gas + condensed species (gas columns of a liquid
+            run are 0, liquid columns are liquid mass fractions; solid columns are mass/m0)
+            - use getMassProfile for the mass/m0 view of either.
     """
+
+    # The phases, as the names used throughout (the C++ side calls the gas one "gas").
+    _PHASES = (None, "surface", "liquid", "solid")
 
     def __init__(
         self,
         kineticFolder: str = None,
         outputFolder: str = None,
-        isHeterogeneous: bool = None,
+        heterogeneous_phase: str = None,
     ) -> None:
+        """
+        Args:
+            kineticFolder: mechanism folder. When given, the phase (gas, or gas + surface /
+                liquid / solid) is taken from the kinetics.*.xml files it contains.
+            outputFolder: folder with Output.xml (and the Sensitivities*.xml).
+            heterogeneous_phase: None (gas, default), "surface", "liquid" or "solid". Only
+                needed when there is no kineticFolder. 
+                With a kineticFolder it is optional, and if given it must agree with the kinetics.
+        """
+        if isinstance(heterogeneous_phase, str):
+            heterogeneous_phase = heterogeneous_phase.lower()
+        if heterogeneous_phase not in self._PHASES:
+            raise ValueError(
+                "heterogeneous_phase must be None (gas-only), 'surface', 'liquid' or 'solid', "
+                "got {!r}".format(heterogeneous_phase)
+            )
+
         self.db = PostProcessorCore()
         self.kineticFolder = kineticFolder
         self.outputFolder = outputFolder
 
         self.km = None
         self.kmhet = None
-        self.isHeterogeneous = bool(isHeterogeneous)
         self.soot = None
         self.dfSootProperties = None
 
         if kineticFolder is not None:
-            # Reads kinetics (gas + auto-detected phase-2, e.g. surface) and creates kineticMap
+            # Reads kinetics (gas + the one phase-2 file present, if any) and creates kineticMap
             self.db.loadKinetics(kineticFolder)
             self.km = self.db.gasKinetics()
             if self.db.hasPhase2Kinetics():
                 self.kmhet = self.db.phase2Kinetics()
-                if isHeterogeneous is None:
-                    self.isHeterogeneous = self.db.phase2Kind() == Phase2Kind.Surface
+            from_kinetics = None if self.db.phase() == "gas" else self.db.phase()
+            if heterogeneous_phase is not None and heterogeneous_phase != from_kinetics:
+                raise ValueError(
+                    "heterogeneous_phase={!r} contradicts the kinetic folder, whose phase is "
+                    "{!r}".format(heterogeneous_phase, from_kinetics)
+                )
+            heterogeneous_phase = from_kinetics
+
+        self.heterogeneous_phase = heterogeneous_phase
+        self.isSurface = heterogeneous_phase == "surface"
 
         if outputFolder is not None:
-            # isHeterogeneous can only be auto-detected from the kinetics folder
-            # (kinetics.surface.xml presence); for output-only construction (no
-            # kineticFolder) pass it explicitly if the run is heterogeneous.
-            self.db.readFileResults(outputFolder, self.isHeterogeneous)
+            self.db.readFileResults(outputFolder, heterogeneous_phase or "gas")
 
         if self.db.hasKinetics() and self.db.hasOutput():
             # Raw <SootProperties> (PolimiSoot BIN properties). 
@@ -135,6 +162,19 @@ class PostProcessor:
         """
         self._require_output("getSpeciesProfile")
         x, y = self.db.getSpeciesProfile(name, basis)
+        if as_dataframe:
+            return pd.DataFrame({name: y}, index=np.array(x))
+        return np.array(x), np.array(y)
+
+    def getMassProfile(self, name: str, as_dataframe: bool = False):
+        """
+        (independent_variable, mass_i / m0) for one species of a liquid or solid output,
+        m0 being the initial condensed-phase mass.
+        For a solid output m0 itself is not stored in Output.xml (the columns are already mass/m0);
+        for a liquid output the gas species' masses are included (e.g. the evolved C2H4).
+        """
+        self._require_output("getMassProfile")
+        x, y = self.db.getMassOverM0Profile(name)
         if as_dataframe:
             return pd.DataFrame({name: y}, index=np.array(x))
         return np.array(x), np.array(y)
@@ -236,6 +276,56 @@ class PostProcessor:
         if as_dataframe:
             return pd.DataFrame({"fv[-]": fv, "soot_mass[kg/m3]": mass}, index=x)
         return x, fv
+
+    def getFvProfileByClass(self, as_dataframe: bool = False, min_section: int = 5):
+        """Soot volume fraction [-] along the abscissa, split by soot species class
+        (e.g. SOOT-LIQUID-LIKE-PARTICLES, SOOT-PRIMARY-PARTICLES, SOOT-AGGREGATES-I).
+        Needs both a <SootProperties> and a <SpeciesClasses> block in kinetics.xml.
+
+        Each class gets the volume fraction of its own BINs, sum_b rho * omega_b / rho_soot_b
+        (the same quantity as getFvSootProfile, restricted to the class), so if the classes
+        partition the soot BINs their columns add up to getFvSootProfile. Only classes with at
+        least one BIN with Bin_section >= min_section are returned; classes with no soot BIN
+        (the gas ones) are left out.
+
+        Args:
+            as_dataframe: return a DataFrame instead of the tuple.
+            min_section: only BINs with Bin_section >= min_section count as soot.
+
+        Returns:
+            (x, fv, class_names): x the independent variable (np.ndarray), fv the volume
+            fractions as an array of shape (number of classes, number of points) and
+            class_names the matching list of names; or, with as_dataframe=True, a DataFrame
+            whose columns are the independent variable (named as in the Output, e.g.
+            "time [s]") followed by one column per class.
+        """
+        self._require_output("getFvProfileByClass")
+        self._require_kinetics("getFvProfileByClass")
+        if not self.soot.sootAvailable():
+            raise ValueError("The mechanism has no <SootProperties> block")
+        if not self.km.hasSpeciesClasses():
+            raise ValueError("The mechanism has no <SpeciesClasses> block")
+
+        bin_species = set(self.soot.index())
+        bin_section = dict(zip(self.soot.index(), self.soot.section()))
+        class_names, fv_list, x = [], [], None
+        for name, members in zip(self.km.speciesClassNames(), self.km.speciesClassMembers()):
+            if not any(m in bin_species and bin_section[m] >= min_section for m in members):
+                continue
+            cols = self.soot.volumeFractionOfSpecies(list(members), min_section)
+            x = np.array(cols["abscissa"])
+            class_names.append(name)
+            fv_list.append(np.array(cols["fv"]))
+
+        if not class_names:
+            raise ValueError("No species class contains soot BINs (Bin_section >= {})".format(min_section))
+
+        fv = np.vstack(fv_list)
+        if as_dataframe:
+            df = pd.DataFrame(fv.T, columns=class_names)
+            df.insert(0, self.db.independentVariableName(), x)
+            return df
+        return x, fv, class_names
 
 
 
@@ -391,7 +481,8 @@ class PostProcessor:
     ) -> dict:
         """
         Function that performs the [R]ate [O]f [P]roduction [A]nalysis. Covers both gas
-        and heterogeneous reactions (currently tested for surface-only).
+        and heterogeneous reactions (surface and liquid; solid has no ROPA - OpenSMOKEpp's
+        solid kinetics map provides none - and raises).
         Args:
             species: Name of the target species for the ROPA
             ropa_type: Type of ROPA to be performed available are: global | local | region
@@ -410,8 +501,8 @@ class PostProcessor:
                 adds up across the many species x many-timesteps loops in
                 script_utils.process_classes / surfacereactions_utilities.deposition_plot.
             heterogeneous_reactions: Perform the ROPA on the surface (deposition)
-                reactions instead of gas reactions. Requires a heterogeneous mechanism
-                (self.isHeterogeneous); not supported together with two_dimensions=True.
+                reactions instead of gas reactions. Requires a phase-2 mechanism
+                (self.heterogeneous_phase is not None); not supported together with two_dimensions=True.
 
         Returns:
             A dictionary as the following one:
@@ -510,6 +601,14 @@ class PostProcessor:
 
         return ropa_result
 
+    def _sensitivity_phase(self, heterogeneous_sensitivity: bool) -> str:
+        """Phase name ("gas", "surface", "liquid", "solid") the Sensitivity widget reads."""
+        if not heterogeneous_sensitivity:
+            return "gas"
+        if self.kmhet is None:
+            raise ValueError("heterogeneous_sensitivity=True requires phase-2 (surface/liquid/solid) kinetics")
+        return self.db.phase()
+
     def SensitivityAnalysis(
         self,
         target: str,
@@ -520,8 +619,16 @@ class PostProcessor:
         lower_value: float = 0,
         upper_value: float = 0,
         number_of_reactions: int = 10,
+        heterogeneous_sensitivity: bool = False,
     ) -> dict:
-        # SENSITIVITY HERE
+        """
+        Sensitivity analysis on the Sensitivities*.xml files of the Output folder.
+
+        heterogeneous_sensitivity: use the phase-2 reactions (surface, liquid or solid,
+            whichever kinetics is loaded) instead of the gas ones. For liquid/solid the
+            coefficients refer to mass_i/m0 of the target (see getMassProfile) and the
+            parameters are the reactions of kinetics.{liquid,solid}.xml.
+        """
         widget = Sensitivity()
 
         widget.setResults(self.db)
@@ -532,66 +639,21 @@ class PostProcessor:
         widget.setLocalValue(local_value)
         widget.setLowerBound(lower_value)
         widget.setUpperBound(upper_value)
-        widget.prepare()
+        widget.prepare(self._sensitivity_phase(heterogeneous_sensitivity))
         widget.readSensitivityCoefficients()
         widget.sensitivityAnalysis(number_of_reactions)
 
         reaction_indices = widget.reactions()
         sensitivity_coefficients = widget.sensitivityCoefficients()
 
-        reaction_names = []
-        for i in reaction_indices:
-            reaction_names.append(self.km.formattedReactionNameFromIndex(i))
+        kinmap = self.kmhet if heterogeneous_sensitivity else self.km
+        reaction_names = [kinmap.formattedReactionNameFromIndex(i) for i in reaction_indices]
 
-        sensitivity_result = {
+        return {
             "coefficients": sensitivity_coefficients,
             "reaction_names": reaction_names,
             "reaction_indices": reaction_indices,
         }
-
-        return sensitivity_result
-
-    def SensitivityAnalysis_Surface(
-        self,
-        target: str,
-        sensitivity_type: str = 'global',
-        ordering_type: str = 'peak-values',
-        normalization_type: str = 'max-value',
-        local_value: float = 0,
-        lower_value: float = 0,
-        upper_value: float = 0,
-        number_of_reactions: int = 10,
-        heterogeneous_sensitivity: bool = False
-    ) -> dict:
-        widget = Sensitivity()
-
-        widget.setResults(self.db)
-        widget.setSensitivityType(sensitivity_type)
-        widget.setOrderingType(ordering_type)
-        widget.setNormalizationType(normalization_type)
-        widget.setTarget(target)
-        widget.setLocalValue(local_value)
-        widget.setLowerBound(lower_value)
-        widget.setUpperBound(upper_value)
-        widget.prepare(Phase.Surface if heterogeneous_sensitivity else Phase.Gas)
-        widget.readSensitivityCoefficients()
-        widget.sensitivityAnalysis(number_of_reactions)
-
-        reaction_indices = widget.reactions()
-        sensitivity_coefficients = widget.sensitivityCoefficients()
-
-        reaction_names = []
-        for i in reaction_indices:
-            kinmap = self.kmhet if heterogeneous_sensitivity else self.km
-            reaction_names.append(kinmap.formattedReactionNameFromIndex(i))
-
-        sensitivity_result = {
-            "coefficients": sensitivity_coefficients,
-            "reaction_names": reaction_names,
-            "reaction_indices": reaction_indices,
-        }
-
-        return sensitivity_result
 
     def FluxAnalysis(
         self,
@@ -605,7 +667,22 @@ class PostProcessor:
         width: int = 5,
         threshold: float = 0,
         local_value: float = 0.01,
+        heterogeneous_reactions: bool = False,
     ):
+        """
+        Element flux graph around `species`, at the point where the independent
+        variable reaches `local_value`.
+
+        heterogeneous_reactions: analyse the surface reactions instead of the gas ones.
+            Consistently with the heterogeneous ROPA, only surface reactions
+            are considered: species can be gas, site or bulk ones, but a gas
+            species only shows its flux towards/from the surface. Requires
+            surface kinetics (kinetics.surface.xml).
+        """
+        if heterogeneous_reactions and self.kmhet is None:
+            raise ValueError("heterogeneous_reactions=True requires surface kinetics")
+        kinmap = self.kmhet if heterogeneous_reactions else self.km
+
         widget = ROPA()
 
         widget.setResults(self.db)
@@ -620,7 +697,7 @@ class PostProcessor:
         widget.setWidth(width)
         widget.setThreshold(threshold)
 
-        widget.fluxAnalysis()
+        widget.fluxAnalysis(heterogeneous_reactions)
 
         indexFirstName = widget.indexFirstName()
         indexSecondName = widget.indexSecondName()
@@ -630,52 +707,93 @@ class PostProcessor:
         firstNames = []
         secondNames = []
         for i, j in enumerate(indexFirstName):
-            firstNames.append(self.km.speciesNameFromIndex(j))
-            secondNames.append(self.km.speciesNameFromIndex(indexSecondName[i]))
+            firstNames.append(kinmap.speciesNameFromIndex(j))
+            secondNames.append(kinmap.speciesNameFromIndex(indexSecondName[i]))
         Graph = GraphWriter(flux_analysis_type)  # , species, element)
         Graph = Graph.CreateGraph(firstNames, secondNames, computedThickness, computedLabel)
 
         return Graph
 
-    def _species_class_widget(self):
+    def _species_class_widget(self, heterogeneous_reactions: bool = False):
         """
         Builds the C++ SpeciesClass widget.
-        The <SpeciesClasses> block inside kinetics.xml is optional,
+        The <SpeciesClasses> block inside kinetics.xml (or kinetics.surface.xml when
+        heterogeneous_reactions=True) is optional,
         This function is an intermediate to raise a clear python error
         instead of core-dumping as soon as the block is not found.
         """
         widget = SpeciesClass()
         widget.setResults(self.db)
+        if heterogeneous_reactions and self.kmhet is None:
+            raise ValueError("heterogeneous_reactions=True requires surface kinetics")
+        widget.setPhases(heterogeneous_reactions)
         if not widget.speciesClassesAvailable():
             raise Exception(
-                "The kinetic mechanism does not contain a <SpeciesClasses> block."
-                "Species-class post-processing is not available for this mechanism."
+                "The kinetic mechanism does not contain a <SpeciesClasses> block"
+                + (" in kinetics.surface.xml" if heterogeneous_reactions else "")
+                + ". Species-class post-processing is not available for this mechanism."
             )
         return widget
 
-    def ElementalDistributionByClass(self, element: str, normalize: bool = True) -> pd.DataFrame:
+    def _require_no_surface_elements(self, method_name: str, heterogeneous_reactions: bool) -> None:
+        """
+        The surface (heterogeneous) elemental distribution is disabled for now. Gas, site and
+        bulk species cannot be put on one basis from Output.xml: gas (rho*omega/MW) and site
+        (Z*Gamma*A/V) are intensive, but the bulk masses are totals in kg and the Output
+        carries neither the volume nor the area to convert them. The C++ SpeciesClass
+        surface branch is untouched (its bulk term is still the unconverted kg/MW); remove this
+        guard once the bulk basis is sorted out.
+        """
+        if heterogeneous_reactions:
+            raise NotImplementedError(
+                "{}(heterogeneous_reactions=True) is not available yet: bulk masses are "
+                "totals [kg] and Output.xml has no volume/area to put them on the same basis "
+                "as the gas and site species. Gas (heterogeneous_reactions=False) is "
+                "unaffected.".format(method_name)
+            )
+
+    def ElementalDistributionByClass(
+        self,
+        element: str,
+        normalize: bool = True,
+        heterogeneous_reactions: bool = False,
+    ) -> pd.DataFrame:
         """
         Distribution of an atomic element across the species classes along the
         independent variable (e.g. time for a batch reactor).
 
         Args:
             element: element symbol as written in the mechanism (e.g. "C", "H", "O").
-            normalize: if True every abscissa column sums to 1 (fraction of the
-                element carried by each class); if False the values are moles of
-                the element per unit mass of mixture. Moles conserve over all phases,
-                but it does not necessarily conserve for single phases (e.g. surface depo)
+            normalize: if True every abscissa column sums to 1: the fraction of the overall
+                atoms of the element (all species, classified or not) carried by each
+                class. Species that belong to no class are not dropped from the total:
+                if they carry the element they appear as an extra "UNCLASSIFIED" column.
+                If False the values are moles of the element per unit mass of mixture.
+                Moles conserve as sum over all phases, but it does not necessarily conserve for
+                single phases.
+                heterogeneous_reactions=True is currently DISABLED (NotImplementedError):
+                bulk masses are totals [kg] and Output.xml has no volume/area to put them on
+                the same basis as gas and site.
+            heterogeneous_reactions: use the surface mechanism (gas + site + bulk species,
+                surface classes completed by the gas ones; a phase with no classified
+                species is gathered in one class, "GAS" or "BULK").
 
         Returns:
             DataFrame indexed by the independent variable, one column per class.
         """
-        widget = self._species_class_widget()
+        self._require_no_surface_elements("ElementalDistributionByClass", heterogeneous_reactions)
+        widget = self._species_class_widget(heterogeneous_reactions)
         widget.elementalDistribution(element, normalize)
 
-        class_names = widget.classNames()
+        class_names = widget.elementalClassNames()
         fractions = np.array(widget.elementalFractions(), dtype=np.float64)  # [class][point]
         return pd.DataFrame(fractions.T, index=np.array(widget.abscissa()), columns=class_names)
 
-    def ElementMolesBySpecies(self, element: str) -> pd.DataFrame:
+    def ElementMolesBySpecies(
+        self,
+        element: str,
+        heterogeneous_reactions: bool = False,
+    ) -> pd.DataFrame:
         """
         Per-species (not per-class) moles-of-element-per-unit-mass-of-mixture along
         the independent variable - every species in the mechanism, classified or
@@ -689,6 +807,10 @@ class PostProcessor:
         """
         widget = SpeciesClass()
         widget.setResults(self.db)
+        if heterogeneous_reactions and self.kmhet is None:
+            raise ValueError("heterogeneous_reactions=True requires surface kinetics")
+        self._require_no_surface_elements("ElementMolesBySpecies", heterogeneous_reactions)
+        widget.setPhases(heterogeneous_reactions)
         widget.elementMolesBySpecies(element)
 
         species_names = widget.speciesNames()
@@ -711,6 +833,7 @@ class PostProcessor:
         local_value: float = 0.01,
         carbon_weighted: bool = True,
         auto_prune_diagonal: bool = True,
+        heterogeneous_reactions: bool = False,
     ) -> dict:
         """
         Element flux between species classes at a point of the independent
@@ -748,14 +871,22 @@ class PostProcessor:
                 each species. Bounded per reaction, so lumped soot/BIN classes
                 stay comparable to small gas species.
 
+        heterogeneous_reactions:
+            Class fluxes from the surface reactions instead of the gas ones, between gas +
+            site + bulk species.
+            Classes are the surface <SpeciesClasses> completed by the gas ones; a phase with
+            no classified species forms one class ("GAS" / "BULK"). species_name may be any
+            gas, site or bulk species.
+
         Returns:
             {"matrix": DataFrame, rows = source class, columns = target class,
                        full directed element flux (diagonal zeroed unless
                        auto_prune_diagonal=False);
              "graph":  graphviz.Digraph of the pruned class walk}
         """
-        widget = self._species_class_widget()
+        widget = self._species_class_widget(heterogeneous_reactions)
         class_names = widget.classNames()
+        kinmap = self.kmhet if heterogeneous_reactions else self.km
 
         if flux_per_class:
             if class_name is None or species_name is not None:
@@ -773,7 +904,7 @@ class PostProcessor:
                 raise ValueError(
                     "flux_per_class=False requires 'species_name' and no 'class_name'"
                 )
-            if species_name not in self.km.speciesNames():
+            if species_name not in kinmap.speciesNames():
                 raise ValueError(
                     "species_name '{}' is not in the mechanism".format(species_name)
                 )
@@ -843,9 +974,11 @@ class PostProcessor:
         normalization_type: str,
         reaction_name: str = None,
         reaction_index: int = None,
+        heterogeneous_sensitivity: bool = False,
     ):
         if reaction_name is not None:
-            reaction_index = self.km.reactionIndexFromName(name=reaction_name)
+            kinmap = self.kmhet if heterogeneous_sensitivity else self.km
+            reaction_index = kinmap.reactionIndexFromName(name=reaction_name)
 
         widget = Sensitivity()
         widget.setResults(self.db)
@@ -856,7 +989,7 @@ class PostProcessor:
         widget.setLocalValue(0.0)
         widget.setLowerBound(0.0)
         widget.setUpperBound(0.0)
-        widget.prepare()
+        widget.prepare(self._sensitivity_phase(heterogeneous_sensitivity))
         widget.readSensitivityCoefficients()
         widget.getSensitivityProfile(reaction_index)
         sensitivity_coefficients = widget.sensitivityCoefficients()

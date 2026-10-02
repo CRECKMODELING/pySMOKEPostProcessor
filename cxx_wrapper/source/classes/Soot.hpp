@@ -315,3 +315,33 @@ std::map<std::string, std::vector<double>> Soot::AveragedProfile(
   cols["mass_kg_per_m3"] = mass;
   return cols;
 }
+
+std::map<std::string, std::vector<double>> Soot::VolumeFractionOfSpecies(
+    const std::vector<unsigned int>& species, const int min_section) const {
+  if (data_ == nullptr || !data_->gasKinetics()->soot_available_)
+    throw std::invalid_argument("The mechanism has no <SootProperties> block");
+
+  const unsigned int nbins = data_->gasKinetics()->soot_number_of_bins_;
+  const auto& bin_index = data_->gasKinetics()->soot_bin_index_;
+  const auto& density = data_->gasKinetics()->soot_bin_density_;
+  const auto& section = data_->gasKinetics()->soot_bin_section_;
+  const std::vector<double>& rho = data_->AdditionalProfile("density");  // kg/m3
+
+  std::vector<unsigned int> bins;
+  for (unsigned int b = 0; b < nbins; b++) {
+    if (section[b] < min_section || bin_index[b] >= data_->omega.size()) continue;
+    if (!(std::isfinite(density[b]) && density[b] > 0.)) continue;
+    if (std::find(species.begin(), species.end(), bin_index[b]) == species.end()) continue;
+    bins.push_back(b);
+  }
+
+  const unsigned int npts = static_cast<unsigned int>(data_->number_of_abscissas_);
+  std::vector<double> fv(npts, 0.);
+  for (unsigned int j = 0; j < npts; j++)
+    for (const unsigned int b : bins) fv[j] += rho[j] * data_->omega[bin_index[b]][j] / density[b];
+
+  std::map<std::string, std::vector<double>> cols;
+  cols["abscissa"] = data_->additional[0];
+  cols["fv"] = fv;
+  return cols;
+}

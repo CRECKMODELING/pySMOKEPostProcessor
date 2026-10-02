@@ -52,12 +52,9 @@ class KineticMapReader_Surface : public KineticMapReaderBase {
   OpenSMOKE::KineticsMap_Surface_CHEMKIN* kineticsMap() const { return kineticsMap_; }
 
   double MW(unsigned int index) const override;
+  OpenSMOKE::StoichiometricMap& Stoichiometry() const override { return kineticsMap_->stoichiometry(); }
 
-  void ReactionsAssociatedToSpecies(const unsigned int index, std::vector<unsigned int>& indices) const;
-  void IsReactantProduct(const unsigned int reaction_index, double& netStoichiometry) const;
 
-  const Eigen::SparseMatrix<double>& StoichiometricMatrixReactants() const;
-  const Eigen::SparseMatrix<double>& StoichiometricMatrixProducts() const;
 
  private:
   OpenSMOKE::ThermodynamicsMap_Surface_CHEMKIN* thermodynamicsMap_;

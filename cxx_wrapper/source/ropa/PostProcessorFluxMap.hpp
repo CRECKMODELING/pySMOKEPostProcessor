@@ -36,20 +36,16 @@
 \*-----------------------------------------------------------------------*/
 
 namespace pySMOKEPostProcessor {
-PostProcessorFluxMap::PostProcessorFluxMap(
-    OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermodynamicsMapXML,
-    OpenSMOKE::KineticsMap_CHEMKIN& kineticsMapXML):
-    OpenSMOKE::FluxAnalysisMap(thermodynamicsMapXML, kineticsMapXML) {}
+template <class FluxMapBase>
+void PostProcessorFluxMapT<FluxMapBase>::ComputeFluxAnalysis() {
+  for (unsigned int j = 0; j < this->list_of_analyzed_species_.size(); j++) {
+    const unsigned int index_j = this->list_of_analyzed_species_[j];
+    ComputeValues(index_j, this->global_important_indices_[index_j], this->global_relative_thickness_[index_j],
+                  this->global_important_normal_fluxes_[index_j], this->global_important_fluxes_[index_j]);
 
-void PostProcessorFluxMap::ComputeFluxAnalysis() {
-  for (unsigned int j = 0; j < list_of_analyzed_species_.size(); j++) {
-    const unsigned int index_j = list_of_analyzed_species_[j];
-    ComputeValues(index_j, global_important_indices_[index_j], global_relative_thickness_[index_j],
-                  global_important_normal_fluxes_[index_j], global_important_fluxes_[index_j]);
-
-    for (unsigned int k = 0; k < global_important_indices_[index_j].size(); k++) {
+    for (unsigned int k = 0; k < this->global_important_indices_[index_j].size(); k++) {
       IndexFirstName.push_back(index_j);
-      IndexSecondName.push_back(global_important_indices_[index_j][k]);
+      IndexSecondName.push_back(this->global_important_indices_[index_j][k]);
     }
   }
   /* TO BE REMOVED (Testing only)
@@ -64,13 +60,14 @@ void PostProcessorFluxMap::ComputeFluxAnalysis() {
   */
 }
 
-void PostProcessorFluxMap::ComputeValues(const unsigned int index_j,
-                                         std::vector<unsigned int>& local_indices,
-                                         std::vector<double>& local_thickness,
-                                         std::vector<double>& local_normal_fluxes,
-                                         std::vector<double>& local_fluxes) {
+template <class FluxMapBase>
+void PostProcessorFluxMapT<FluxMapBase>::ComputeValues(const unsigned int index_j,
+                                                       std::vector<unsigned int>& local_indices,
+                                                       std::vector<double>& local_thickness,
+                                                       std::vector<double>& local_normal_fluxes,
+                                                       std::vector<double>& local_fluxes) {
   for (unsigned int j = 0; j < local_indices.size(); j++) {
-    if (normal_tags_ == true) {
+    if (this->normal_tags_ == true) {
       if (local_normal_fluxes[j] > 10.)
         std::setprecision(1);
       else if (local_normal_fluxes[j] > 1.)
@@ -87,7 +84,7 @@ void PostProcessorFluxMap::ComputeValues(const unsigned int index_j,
     }
     // Thickness
     double thickness;
-    if (logarithmic_thickness_ == false)
+    if (this->logarithmic_thickness_ == false)
       thickness = 0.5 + 15. * local_thickness[j];
     else
       thickness = 0.5 + 5. * std::max(0., 3. + log10(local_thickness[j]));

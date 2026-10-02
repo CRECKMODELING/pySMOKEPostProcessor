@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
       std::string(PYSMOKE_EXAMPLES_DATA_DIR) + "/Sensitivity/Output";
 
   PostProcessorCore profiles_db;
-  bool dummy = profiles_db.ReadOutput(output_folder, false);
+  bool dummy = profiles_db.ReadOutput(output_folder, Phase2Kind::None);
   dummy = profiles_db.LoadKinetics(mechanism_folder);
 
   SensitivityCalculator sensi;

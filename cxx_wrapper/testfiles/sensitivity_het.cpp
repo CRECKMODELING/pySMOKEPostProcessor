@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
       std::string(PYSMOKE_EXAMPLES_DATA_DIR) + "/Surface_Data/Output";
 
   PostProcessorCore profiles_db;
-  bool dummy = profiles_db.ReadOutput(output_folder, true);
+  bool dummy = profiles_db.ReadOutput(output_folder, Phase2Kind::Surface);
   dummy = profiles_db.LoadKinetics(mechanism_folder);
   SensitivityCalculator sensi;
   const unsigned int NR = 5;
@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
   // Until here, everything is the same for sensitivity homogeneous and heterogeneous
 
   // Homogeneous sensitivity analysis
-  sensi.Prepare(Phase::Gas);
+  sensi.Prepare(Phase2Kind::None);
   sensi.ReadSensitivityCoefficients();
   sensi.Sensitivity_Analysis(NR);
   std::vector<unsigned int> reactions = sensi.reactions();
@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
     std::cout << reactions[i] << std::endl;
 
   // Heterogeneous sensitivity analysis
-  sensi.Prepare(Phase::Surface);
+  sensi.Prepare(Phase2Kind::Surface);
   sensi.ReadSensitivityCoefficients();
   sensi.Sensitivity_Analysis(NR);
   std::vector<unsigned int> reactions_het = sensi.reactions();

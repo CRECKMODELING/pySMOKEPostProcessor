@@ -44,6 +44,7 @@
 SpeciesClass::SpeciesClass() {
   data_ = nullptr;
   species_classes_available_ = false;
+  heterogeneous_ = false;
 
   species_ = "";
   class_name_ = "";
@@ -118,6 +119,13 @@ void SpeciesClass::SetAutoPruneDiagonal(const bool auto_prune_diagonal) {
   auto_prune_diagonal_ = auto_prune_diagonal;
 }
 
+void SpeciesClass::SetPhases(const bool heterogeneous) {
+  if (heterogeneous && data_ != nullptr && data_->phase2Kind() != Phase2Kind::Surface)
+    throw std::invalid_argument("Heterogeneous species classes require surface kinetics");
+  heterogeneous_ = heterogeneous;
+  ReadSpeciesClasses();
+}
+
 void SpeciesClass::ReadSpeciesClasses() {
   species_classes_available_ = false;
   class_names_.clear();
@@ -126,14 +134,69 @@ void SpeciesClass::ReadSpeciesClasses() {
 
   if (data_ == nullptr) return;
 
-  class_names_ = data_->gasKinetics()->SpeciesClassNames();
-  class_species_ = data_->gasKinetics()->SpeciesClassMembers();
-  species_to_class_ = data_->gasKinetics()->SpeciesToClass();
-  species_classes_available_ = data_->gasKinetics()->HasSpeciesClasses();
+  if (!heterogeneous_) {
+    class_names_ = data_->gasKinetics()->SpeciesClassNames();
+    class_species_ = data_->gasKinetics()->SpeciesClassMembers();
+    species_to_class_ = data_->gasKinetics()->SpeciesToClass();
+    species_classes_available_ = data_->gasKinetics()->HasSpeciesClasses();
+    return;
+  }
+
+  // Heterogeneous: one numbering over gas, site, bulk (surface thermo map order)
+  const unsigned int NG = data_->thermodynamicsMapSurfaceXML->number_of_gas_species();
+  const unsigned int NALL = data_->thermodynamicsMapSurfaceXML->NumberOfSpecies();
+  species_to_class_.assign(NALL, -1);
+
+  // Classes with the same name (gas and surface) are the same class
+  auto assign = [&](const std::string& name, const unsigned int species) {
+    std::vector<std::string>::iterator it =
+        std::find(class_names_.begin(), class_names_.end(), name);
+    if (it == class_names_.end()) {
+      class_names_.push_back(name);
+      class_species_.emplace_back();
+      it = class_names_.end() - 1;
+    }
+    const int c = static_cast<int>(it - class_names_.begin());
+    species_to_class_[species] = c;
+    class_species_[c].push_back(species);
+  };
+
+  const KineticMapReaderBase* gas = data_->gasKinetics();
+  const KineticMapReaderBase* surf = data_->phase2Kinetics();
+
+  if (gas->HasSpeciesClasses()) {
+    for (unsigned int c = 0; c < gas->SpeciesClassNames().size(); c++)
+      for (unsigned int s : gas->SpeciesClassMembers()[c])
+        if (s < NG) assign(gas->SpeciesClassNames()[c], s);
+  } else {
+    for (unsigned int s = 0; s < NG; s++) assign("GAS", s);
+  }
+
+  for (unsigned int c = 0; c < surf->SpeciesClassNames().size(); c++)
+    for (unsigned int s : surf->SpeciesClassMembers()[c])
+      if (s >= NG) assign(surf->SpeciesClassNames()[c], s);  // gas ones come from above
+
+  // Bulk species are not part of the surface block: one class if none is classified
+  const unsigned int NGS = NG + data_->thermodynamicsMapSurfaceXML->number_of_site_species();
+  bool bulk_classified = false;
+  for (unsigned int s = NGS; s < NALL; s++) bulk_classified |= (species_to_class_[s] >= 0);
+  if (!bulk_classified)
+    for (unsigned int s = NGS; s < NALL; s++) assign("BULK", s);
+
+  species_classes_available_ = surf->HasSpeciesClasses();
+}
+
+const Eigen::MatrixXd& SpeciesClass::AtomicComposition() const {
+  if (heterogeneous_) return data_->thermodynamicsMapSurfaceXML->atomic_composition();
+  return data_->thermodynamicsMapXML->atomic_composition();
 }
 
 unsigned int SpeciesClass::ElementIndex(const std::string& element) const {
-  const std::vector<std::string> elements_names = data_->thermodynamicsMapXML->elements();
+  std::vector<std::string> elements_names;
+  if (heterogeneous_)
+    elements_names = data_->thermodynamicsMapSurfaceXML->elements();
+  else
+    elements_names = data_->thermodynamicsMapXML->elements();
   for (unsigned int k = 0; k < elements_names.size(); k++)
     if (element == elements_names[k]) return k;
   throw std::invalid_argument("The element '" + element + "' is not present in the mechanism");
@@ -142,20 +205,56 @@ unsigned int SpeciesClass::ElementIndex(const std::string& element) const {
 void SpeciesClass::ElementMolesBySpecies(const std::string element) {
   const unsigned int index_element = ElementIndex(element);
   const unsigned int npts = data_->number_of_abscissas_;
-  const unsigned int ns = data_->thermodynamicsMapXML->NumberOfSpecies();
-  const std::vector<double>& mws = data_->thermodynamicsMapXML->MWs();
-  const Eigen::MatrixXd& elemental_composition = data_->thermodynamicsMapXML->atomic_composition();
+  const Eigen::MatrixXd& elemental_composition = AtomicComposition();
 
   abscissa_ = data_->additional[0];
-  species_names_ = data_->thermodynamicsMapXML->NamesOfSpecies();
 
-  element_moles_by_species_.assign(ns, std::vector<double>(npts, 0.));
-  for (unsigned int s = 0; s < ns; s++) {
+  if (!heterogeneous_) {
+    const unsigned int ns = data_->thermodynamicsMapXML->NumberOfSpecies();
+    const std::vector<double>& mws = data_->thermodynamicsMapXML->MWs();
+    species_names_ = data_->thermodynamicsMapXML->NamesOfSpecies();
+
+    element_moles_by_species_.assign(ns, std::vector<double>(npts, 0.));
+    for (unsigned int s = 0; s < ns; s++) {
+      const double n_atoms = elemental_composition(s, index_element);
+      if (n_atoms == 0.) continue;
+      const double moles_of_element_per_kg = n_atoms / mws[s];
+      for (unsigned int i = 0; i < npts; i++)
+        element_moles_by_species_[s][i] = data_->omega[s][i] * moles_of_element_per_kg;
+    }
+    return;
+  }
+
+  const OpenSMOKE::ThermodynamicsMap_Surface_CHEMKIN& thermo = *data_->thermodynamicsMapSurfaceXML;
+  const unsigned int NG = thermo.number_of_gas_species();
+  const unsigned int NS = thermo.number_of_site_species();
+  const unsigned int NB = thermo.number_of_bulk_species();
+  const std::vector<double>& mws = thermo.MWs();
+  species_names_ = thermo.NamesOfSpecies();
+
+  if (data_->index_density >= data_->additional.size() ||
+      data_->index_area_over_volume >= data_->additional.size())
+    throw std::invalid_argument(
+        "Accounting for gas requires 'density' and 'area-over-volume' in the output");
+
+  element_moles_by_species_.assign(NG + NS + NB, std::vector<double>(npts, 0.));
+  for (unsigned int s = 0; s < NG + NS + NB; s++) {
     const double n_atoms = elemental_composition(s, index_element);
     if (n_atoms == 0.) continue;
-    const double moles_of_element_per_kg = n_atoms / mws[s];
-    for (unsigned int i = 0; i < npts; i++)
-      element_moles_by_species_[s][i] = data_->omega[s][i] * moles_of_element_per_kg;
+    const double n_over_mw = n_atoms / mws[s];
+    for (unsigned int i = 0; i < npts; i++) {
+      double v = 0.;
+      if (s < NG) {
+        v = data_->omega[s][i] * data_->additional[data_->index_density][i] * n_over_mw /
+            data_->additional[data_->index_area_over_volume][i];
+      } else if (s < NG + NS) {
+        v = data_->Z[s - NG][i] * data_->additional[data_->index_surface_sites_concentration][i] *
+            n_atoms;
+      } else {
+        v = data_->massBulk[s - NG - NS][i] * n_over_mw;
+      }
+      element_moles_by_species_[s][i] = v;
+    }
   }
 }
 
@@ -168,22 +267,34 @@ void SpeciesClass::ElementalDistribution(const std::string element, const bool n
   const unsigned int npts = data_->number_of_abscissas_;
   const unsigned int nclasses = class_names_.size();
   elemental_fractions_.assign(nclasses, std::vector<double>(npts, 0.));
+  std::vector<double> unclassified(npts, 0.);
+  std::vector<double> total(npts, 0.);
 
-  for (unsigned int k = 0; k < nclasses; k++) {
-    for (unsigned int s_i = 0; s_i < class_species_[k].size(); s_i++) {
-      const unsigned int s = class_species_[k][s_i];
-      for (unsigned int i = 0; i < npts; i++)
-        elemental_fractions_[k][i] += element_moles_by_species_[s][i];
+  for (unsigned int s = 0; s < element_moles_by_species_.size(); s++) {
+    int k = -1;
+    if (s < species_to_class_.size()) k = species_to_class_[s];
+    for (unsigned int i = 0; i < npts; i++) {
+      const double v = element_moles_by_species_[s][i];
+      total[i] += v;
+      if (k >= 0)
+        elemental_fractions_[k][i] += v;
+      else
+        unclassified[i] += v;
     }
   }
 
+  elemental_class_names_ = class_names_;
+  bool has_unclassified = false;
+  for (unsigned int i = 0; i < npts; i++) has_unclassified |= (unclassified[i] != 0.);
+  if (has_unclassified) {
+    elemental_class_names_.push_back("UNCLASSIFIED");
+    elemental_fractions_.push_back(unclassified);
+  }
+
   if (normalize) {
-    for (unsigned int i = 0; i < npts; i++) {
-      double total = 0.;
-      for (unsigned int k = 0; k < nclasses; k++) total += elemental_fractions_[k][i];
-      if (total > 0.)
-        for (unsigned int k = 0; k < nclasses; k++) elemental_fractions_[k][i] /= total;
-    }
+    for (unsigned int k = 0; k < elemental_fractions_.size(); k++)
+      for (unsigned int i = 0; i < npts; i++)
+        if (total[i] > 0.) elemental_fractions_[k][i] /= total[i];
   }
 }
 
@@ -198,14 +309,24 @@ void SpeciesClass::FluxByClass() {
   if (!species_classes_available_)
     throw std::invalid_argument("The kinetic mechanism does not contain a <SpeciesClasses> block");
 
+  // Gas: gas species and reactions. Heterogeneous: gas + site + bulk species, surface reactions
+  const bool het = heterogeneous_;
   OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermo = *data_->thermodynamicsMapXML;
-  OpenSMOKE::KineticsMap_CHEMKIN& kinetics = *data_->kineticsMapXML;
+  const std::vector<std::string>* species_names_ptr = &thermo.NamesOfSpecies();
+  OpenSMOKE::StoichiometricMap* stoichiometry_ptr = &data_->kineticsMapXML->stoichiometry();
+  unsigned int nr = data_->kineticsMapXML->NumberOfReactions();
+  if (het) {
+    species_names_ptr = &data_->thermodynamicsMapSurfaceXML->NamesOfSpecies();
+    stoichiometry_ptr = &data_->kineticsMapSurfaceXML->stoichiometry();
+    nr = data_->kineticsMapSurfaceXML->NumberOfReactions();
+  }
+  const std::vector<std::string>& species_names = *species_names_ptr;
+  OpenSMOKE::StoichiometricMap& stoichiometry = *stoichiometry_ptr;
 
-  const unsigned int ns = thermo.NumberOfSpecies();
-  const unsigned int nr = kinetics.NumberOfReactions();
+  const unsigned int ns = species_names.size();
   const unsigned int nclasses = class_names_.size();
   const unsigned int index_element = ElementIndex(element_);
-  const Eigen::MatrixXd& elemental_composition = thermo.atomic_composition();
+  const Eigen::MatrixXd& elemental_composition = AtomicComposition();
 
   std::vector<double> n_atom(ns);
   for (unsigned int s = 0; s < ns; s++) n_atom[s] = elemental_composition(s, index_element);
@@ -218,33 +339,38 @@ void SpeciesClass::FluxByClass() {
       break;
     }
 
-  OpenSMOKE::OpenSMOKEVectorDouble x(ns);
-  OpenSMOKE::OpenSMOKEVectorDouble omega(ns);
-  OpenSMOKE::OpenSMOKEVectorDouble c(ns);
   OpenSMOKE::OpenSMOKEVectorDouble r(nr);
+  if (het) {
+    data_->SurfaceReactionRatesAt(index, r);  // signed net rates, 1-based
+  } else {
+    OpenSMOKE::OpenSMOKEVectorDouble x(ns);
+    OpenSMOKE::OpenSMOKEVectorDouble omega(ns);
+    OpenSMOKE::OpenSMOKEVectorDouble c(ns);
+    OpenSMOKE::KineticsMap_CHEMKIN& kinetics = *data_->kineticsMapXML;
 
-  for (unsigned int k = 0; k < ns; k++) omega[k + 1] = data_->omega[k][index];
+    for (unsigned int k = 0; k < ns; k++) omega[k + 1] = data_->omega[k][index];
 
-  double MWmix;
-  thermo.MoleFractions_From_MassFractions(x.GetHandle(), MWmix, omega.GetHandle());
+    double MWmix;
+    thermo.MoleFractions_From_MassFractions(x.GetHandle(), MWmix, omega.GetHandle());
 
-  const double P_Pa = data_->additional[data_->index_P][index];
-  const double T = data_->additional[data_->index_T][index];
-  const double cTot = P_Pa / PhysicalConstants::R_J_kmol / T;
-  Product(cTot, x, &c);
+    const double P_Pa = data_->additional[data_->index_P][index];
+    const double T = data_->additional[data_->index_T][index];
+    const double cTot = P_Pa / PhysicalConstants::R_J_kmol / T;
+    Product(cTot, x, &c);
 
-  kinetics.SetTemperature(T);
-  kinetics.SetPressure(P_Pa);
-  thermo.SetTemperature(T);
-  thermo.SetPressure(P_Pa);
-  kinetics.KineticConstants();
-  kinetics.ReactionRates(c.GetHandle());
-  kinetics.GiveMeReactionRates(r.GetHandle());  // signed net rates, 1-based
+    kinetics.SetTemperature(T);
+    kinetics.SetPressure(P_Pa);
+    thermo.SetTemperature(T);
+    thermo.SetPressure(P_Pa);
+    kinetics.KineticConstants();
+    kinetics.ReactionRates(c.GetHandle());
+    kinetics.GiveMeReactionRates(r.GetHandle());  // signed net rates, 1-based
+  }
 
   // --- reactant / product species carrying `element`, per reaction ---
-  kinetics.stoichiometry().BuildStoichiometricMatrix();
-  const Eigen::SparseMatrix<double>& SR = kinetics.stoichiometry().stoichiometric_matrix_reactants();
-  const Eigen::SparseMatrix<double>& SP = kinetics.stoichiometry().stoichiometric_matrix_products();
+  stoichiometry.BuildStoichiometricMatrix();
+  const Eigen::SparseMatrix<double>& SR = stoichiometry.stoichiometric_matrix_reactants();
+  const Eigen::SparseMatrix<double>& SP = stoichiometry.stoichiometric_matrix_products();
 
   std::vector<std::vector<unsigned int>> reactants_of(nr), products_of(nr);
   std::vector<double> element_atoms_reactants(nr, 0.);  // OpenSMOKE convention: no stoich multiplicity
@@ -326,9 +452,8 @@ void SpeciesClass::FluxByClass() {
       throw std::invalid_argument("The species class '" + class_name_ +
                                   "' is not defined in this mechanism");
   } else if (!species_.empty()) {
-    const std::vector<std::string>& names = thermo.NamesOfSpecies();
-    for (unsigned int s = 0; s < names.size(); s++)
-      if (names[s] == species_) {
+    for (unsigned int s = 0; s < species_names.size(); s++)
+      if (species_names[s] == species_) {
         seed_class = species_to_class_[s];
         break;
       }

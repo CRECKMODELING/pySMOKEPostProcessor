@@ -42,18 +42,13 @@
 #include "core/Utilities.h"
 
 // RateOfProductionAnalysis/GetReactionRates/GetFormationRates take
-// heterogeneous_reactions: bool = false and internally dispatch to whichever phase-2
-// kinetics is actually loaded (data_->phase2Kind()) when true - Surface or Liquid today,
-// Solid once it gets its own ROPA support. This replaces the former ROPA_Surface and
-// ROPA_Liquid subclasses (which re-implemented these same three methods, in
-// ROPA_Surface's case with a heterogeneous_reactions parameter that just branched to
-// ROPA::<method>() when false) - same unification SensitivityReader::Prepare(Phase)
-// already did for gas/surface sensitivity. A mechanism has at most one phase-2 kinetics
-// loaded at a time (see PostProcessorCore.h), so a single bool is enough to mean
-// "whichever one that is" - each dispatch site below still checks data_->phase2Kind()
-// explicitly and throws a clear error rather than guessing. The *_Surface/*_Liquid
-// bodies themselves live in ROPA_Surface.hpp/ROPA_Liquid.hpp, split out purely to keep
-// this file a readable size.
+// heterogeneous_reactions: bool = false and internally choose whichever phase-2
+// kinetics is actually loaded (data_->phase2Kind()) when true - Surface or Liquid,
+// Solid once it gets its own ROPA function in OSpp. 
+// A mechanism has at most one phase-2 kinetics loaded at a time, 
+// so a single bool is enough to mean "whichever one that is"
+// The *_Surface/*_Liquid functions live in ROPA_Surface.hpp/ROPA_Condensed.hpp, 
+// split out purely to keep this file a readable size.
 class ROPA {
  public:
   ROPA();
@@ -68,7 +63,7 @@ class ROPA {
                                   const double region_low_x, const double region_up_x,
                                   const double region_low_z, const double region_up_z);
 
-  void FluxAnalysis();
+  void FluxAnalysis(const bool heterogeneous_reactions = false);
 
   void GetReactionRates(std::vector<unsigned int> reaction_indices, const bool sum_rates,
                         const bool heterogeneous_reactions = false);
@@ -122,7 +117,7 @@ class ROPA {
 
  protected:
   // ROPA on heterogeneous kinetics belongs to the same class, but is implemented
-  // in different files (ROPA_Surface and ROPA_Liquid) to maintain clarity.
+  // in different files (ROPA_Surface and ROPA_Condensed) to maintain clarity.
   // Calls to ROPA when heterogeneous_reactions=true are redirected.
   void RateOfProductionAnalysis_Surface(const unsigned int number_of_reactions);
   void GetReactionRates_Surface(const std::vector<unsigned int>& reaction_indices,
@@ -131,7 +126,19 @@ class ROPA {
                                  const std::string& type);
 
 
-  // To be tested, do not take this for granted
+  void FluxAnalysis_Surface();
+
+  // Shared local/global/region driver, see ROPA.hpp
+  template <class EvaluatePoint>
+  void RunROPA(const unsigned int number_of_reactions, const unsigned int index_of_species,
+               EvaluatePoint&& evaluate);
+
+  template <class FluxMap>
+  void RunFluxAnalysis(FluxMap& flux_analysis, const unsigned int index_element,
+                       const unsigned int index_of_species);
+
+  // Liquid and solid (ROPA_Condensed.hpp). The *_Liquid names are kept; they serve both
+  // condensed phases, except RateOfProductionAnalysis_Liquid (liquid only: no solid ROPA).
   void RateOfProductionAnalysis_Liquid(const unsigned int number_of_reactions);
   void GetReactionRates_Liquid(const std::vector<unsigned int>& reaction_indices,
                                const bool sum_rates);
@@ -173,6 +180,6 @@ class ROPA {
 };
 
 #include "ROPA.hpp"
-#include "ROPA_Liquid.hpp"  // Class is shared, put in a different file for clarity
+#include "ROPA_Condensed.hpp"  // Class is shared, put in a different file for clarity
 #include "ROPA_Surface.hpp" // Class is shared, put in a different file for clarity
 #endif  // ROPA_H

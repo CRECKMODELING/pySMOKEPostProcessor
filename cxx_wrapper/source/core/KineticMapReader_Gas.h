@@ -41,11 +41,9 @@
 
 // Gas-phase kinetics reader: kinetics.xml + reaction_names.xml. Owns the
 // OpenSMOKEpp gas thermo/kinetics maps (raw pointers, never deleted).
-// Also owns the mechanism-wide <SootProperties> block
-// and the ReactionsAssociatedToSpecies/isReactantProduct helpers,
-// moved here from ProfilesDatabase since they only ever touched the gas kinetics map.
-// Note: these are helpers related to the FluxAnalysis.
-//       if the FluxAnalysis is extended to other phases, this has to be updated.
+// Also owns the mechanism-wide <SootProperties> block.
+// (The FluxAnalysis helpers ReactionsAssociatedToSpecies/IsReactantProduct and the
+// stoichiometric matrices live in KineticMapReaderBase, shared by every phase.)
 class KineticMapReader_Gas : public KineticMapReaderBase {
  public:
   KineticMapReader_Gas();
@@ -57,6 +55,7 @@ class KineticMapReader_Gas : public KineticMapReaderBase {
   OpenSMOKE::KineticsMap_CHEMKIN* kineticsMap() const { return kineticsMap_; }
 
   double MW(unsigned int index) const override;
+  OpenSMOKE::StoichiometricMap& Stoichiometry() const override { return kineticsMap_->stoichiometry(); }
 
   // In SensitivityAnalysis, FallOff/CAB Reactions also undergo sensitivity on
   // kInf to get information on the fall-off behavior (e.g. if kInf is high in sensi,
@@ -65,11 +64,7 @@ class KineticMapReader_Gas : public KineticMapReaderBase {
   // requires its own dedicated parsing
   std::string FormattedReactionNameFromIndex(unsigned int index) const override;
 
-  void ReactionsAssociatedToSpecies(const unsigned int index, std::vector<unsigned int>& indices) const;
-  void IsReactantProduct(const unsigned int reaction_index, double& netStoichiometry) const;
 
-  const Eigen::SparseMatrix<double>& StoichiometricMatrixReactants() const;
-  const Eigen::SparseMatrix<double>& StoichiometricMatrixProducts() const;
 
   // <SootProperties> (kinetics.xml). Empty when the mechanism carries no soot bins.
   bool soot_available_;

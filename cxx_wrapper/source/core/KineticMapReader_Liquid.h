@@ -37,19 +37,10 @@
 #ifndef KINETICMAPREADER_LIQUID_H
 #define KINETICMAPREADER_LIQUID_H
 
-#include "KineticMapReaderBase.h"
+#include "KineticMapReaderCondensed.h"
 
 // Liquid-phase kinetics reader: kinetics.liquid.xml + reaction_names.liquid.xml
-// (both confirmed against a real mechanism, /home/lgiardini/SimTest/Loca/kinetics -
-// not shipped in examples/data/, so this class is structurally verified only,
-// no Output.xml fixture exists to test end to end). OpenSMOKEpp's liquid
-// kinetics map supports several "materials" per mechanism
-// (KineticsMap_Liquid_CHEMKIN's "target" constructor argument, 1-based); this
-// reader always picks material 1, matching the single-non-gas-phase
-// assumption the rest of this design makes (the one real fixture available
-// has exactly one material). Has full ROPA support in OpenSMOKEpp, same
-// shape as gas - see ROPA_Liquid.
-class KineticMapReader_Liquid : public KineticMapReaderBase {
+class KineticMapReader_Liquid : public KineticMapReaderCondensed {
  public:
   KineticMapReader_Liquid();
   ~KineticMapReader_Liquid();
@@ -60,8 +51,10 @@ class KineticMapReader_Liquid : public KineticMapReaderBase {
   OpenSMOKE::KineticsMap_Liquid_CHEMKIN* kineticsMap() const { return kineticsMap_; }
 
   double MW(unsigned int index) const override;
+  OpenSMOKE::StoichiometricMap& Stoichiometry() const override { return kineticsMap_->stoichiometry(); }
 
  private:
+
   OpenSMOKE::ThermodynamicsMap_Liquid_CHEMKIN* thermodynamicsMap_;
   OpenSMOKE::KineticsMap_Liquid_CHEMKIN* kineticsMap_;
 };

@@ -77,6 +77,24 @@ bool PostProcessorCore::LoadKinetics(const std::string& folder_name) {
 void PostProcessorCore::LoadPhase2(const std::string& folder_name) {
   boost::filesystem::path folder(folder_name);
 
+  // The mechanism compiler produces at most one heterogeneous phase; more than one file
+  // means a stale leftover, and silently picking one would analyse the wrong mechanism.
+  {
+    std::vector<std::string> present;
+    for (const char* phase : {"surface", "liquid", "solid"})
+      if (boost::filesystem::exists(folder / (std::string("kinetics.") + phase + ".xml")))
+        present.push_back(std::string("kinetics.") + phase + ".xml");
+    if (present.size() > 1) {
+      std::string list;
+      for (const std::string& f : present) {
+        if (!list.empty()) list += ", ";
+        list += f;
+      }
+      throw std::invalid_argument("The kinetic folder contains more than one heterogeneous phase (" +
+                                  list + "): remove the stale file(s)");
+    }
+  }
+
   if (boost::filesystem::exists(folder / "kinetics.surface.xml")) {
     phase2_kind_ = Phase2Kind::Surface;
 
@@ -126,8 +144,8 @@ KineticMapReaderBase* PostProcessorCore::phase2Kinetics() const {
   return nullptr;
 }
 
-bool PostProcessorCore::ReadOutput(const std::string& folder_name, bool isHeterogeneous) {
-  const bool ok = OutputReader::ReadOutput(folder_name, isHeterogeneous);
+bool PostProcessorCore::ReadOutput(const std::string& folder_name, Phase2Kind phase) {
+  const bool ok = OutputReader::ReadOutput(folder_name, phase);
   ValidateConsistency();
   return ok;
 }
@@ -141,10 +159,29 @@ bool PostProcessorCore::UpdateOutput(const std::string& folder_name) {
 void PostProcessorCore::ValidateConsistency() {
   if (!HasKinetics() || !HasOutput()) return;
 
-  if (kinetics_gas_->NumberOfSpecies() != omega.size()) {
+  // Kinetics and Output must be the same phase, whichever was loaded first.
+  if (phase() != phase2_kind_) {
+    throw std::invalid_argument(std::string("The Output is a ") + PhaseName(phase()) +
+                                " output but the kinetic folder is " + PhaseName(phase2_kind_));
+  }
+
+  // Liquid/Solid Output.xml list the gas + condensed species of the phase-2 mechanism
+  // (kinetics.{liquid,solid}.xml), not the gas-only species of kinetics.xml.
+  unsigned int expected = kinetics_gas_->NumberOfSpecies();
+  const char* what = "gas";
+  if (IsCondensedPhase()) {
+    expected = phase2Kinetics()->NumberOfSpecies();
+    if (phase() == Phase2Kind::Liquid)
+      what = "gas+liquid";
+    else
+      what = "gas+solid";
+  }
+
+  if (expected != omega.size()) {
     throw std::invalid_argument(
-        "Output.xml file contains only a subset of the total species in the kinetic mechanism"
-    );
+        std::string("Output.xml file contains only a subset of the total species in the kinetic mechanism (") +
+        what + " species: " + std::to_string(expected) + " in the mechanism, " +
+        std::to_string(omega.size()) + " in the Output)");
   }
 }
 
@@ -167,4 +204,37 @@ void PostProcessorCore::isReactantProduct(const unsigned int reaction_index,
 void PostProcessorCore::isReactantProduct_Surface(const unsigned int reaction_index,
                                                   double& netStoichiometry) {
   kinetics_surface_->IsReactantProduct(reaction_index, netStoichiometry);
+}
+
+void PostProcessorCore::SurfaceReactionRatesAt(const unsigned int index,
+                                               OpenSMOKE::OpenSMOKEVectorDouble& r) {
+  if (phase2_kind_ != Phase2Kind::Surface)
+    throw std::invalid_argument("Surface reaction rates require surface kinetics");
+
+  const unsigned int NSG = thermodynamicsMapSurfaceXML->number_of_gas_species();
+  const unsigned int NSS = thermodynamicsMapSurfaceXML->number_of_site_species();
+  const unsigned int NSB = thermodynamicsMapSurfaceXML->number_of_bulk_species();
+
+  OpenSMOKE::OpenSMOKEVectorDouble x(NSG), omega_local(NSG), cGas(NSG), Z_local(NSS), aBulk(NSB);
+  for (unsigned int j = 0; j < NSG; j++) omega_local[j + 1] = omega[j][index];
+  for (unsigned int j = 0; j < NSS; j++) Z_local[j + 1] = Z[j][index];
+  for (unsigned int j = 0; j < NSB; j++) aBulk[j + 1] = 1.;  // no solid activity model
+
+  double MWmix;
+  thermodynamicsMapXML->MoleFractions_From_MassFractions(x.GetHandle(), MWmix,
+                                                         omega_local.GetHandle());
+  const double P_Pa = additional[index_P][index];
+  const double T = additional[index_T][index];
+  const double Gamma = additional[index_surface_sites_concentration][index];
+  Product(P_Pa / PhysicalConstants::R_J_kmol / T, x, &cGas);
+
+  kineticsMapSurfaceXML->SetTemperature(T);
+  kineticsMapSurfaceXML->SetPressure(P_Pa);
+  thermodynamicsMapSurfaceXML->SetTemperature(T);
+  thermodynamicsMapSurfaceXML->SetPressure(P_Pa);
+  kineticsMapSurfaceXML->KineticConstants();
+  kineticsMapSurfaceXML->ReactionRates(cGas.GetHandle(), Z_local.GetHandle(), aBulk.GetHandle(),
+                                       &Gamma);
+  ChangeDimensions(kineticsMapSurfaceXML->NumberOfReactions(), &r, true);
+  kineticsMapSurfaceXML->GiveMeReactionRates(r.GetHandle());
 }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<opensmoke version="0.1a">
+<variables>
+3
+P-HDPE-P_S(L) 0 13
+C2H4 1 6
+NC30H60(L) 2 15
+</variables>
+<n-parameters> 
+10
+</n-parameters> 
+<points> 
+2340020005
+</points> 
+<constant-parameters> 
+1.00000000e+06
+1.00000000e+18
+2.50000000e+15
+5.00000000e+18
+1.90000000e+14
+1.09000000e+16
+5.16000000e+15
+1.90000000e+14
+5.00000000e+18
+2.50000000e+15
+</constant-parameters> 
+</opensmoke>

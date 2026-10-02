@@ -39,13 +39,15 @@
 #define POST_PROCESSOR_FLUX_MAP
 
 namespace pySMOKEPostProcessor {
-class PostProcessorFluxMap : public OpenSMOKE::FluxAnalysisMap {
+// Collects the flux-analysis graph (edges + thickness + label) into vectors instead of
+// writing a .dot file. Templated on the OpenSMOKE flux map it decorates, so gas and
+// surface share this code: FluxAnalysisMap (gas) or FluxAnalysisMap_Surface (which
+// falls back on the gas analysis until SetHeterogeneous(true), and then also indexes
+// site/bulk species after the gas ones).
+template <class FluxMapBase>
+class PostProcessorFluxMapT : public FluxMapBase {
  public:
-  PostProcessorFluxMap(OpenSMOKE::ThermodynamicsMap_CHEMKIN& thermodynamicsMapXML,
-                       OpenSMOKE::KineticsMap_CHEMKIN& kineticsMapXML);
-
-  // Flux analysis for heterogeneous reactions requires addition of flux analysis map in OpenSMOKE previous to postprocessing.
-  // As of right now, it is only developed for gas-phase reactions.
+  using FluxMapBase::FluxMapBase;  // same constructors as the map being decorated
 
   void ComputeFluxAnalysis();
   void ComputeValues(const unsigned int index_j, std::vector<unsigned int>& local_indices,
@@ -57,6 +59,9 @@ class PostProcessorFluxMap : public OpenSMOKE::FluxAnalysisMap {
   std::vector<double> ComputedLabelValue;
   std::vector<double> ComputedThicknessValue;
 };
+
+using PostProcessorFluxMap = PostProcessorFluxMapT<OpenSMOKE::FluxAnalysisMap>;
+using PostProcessorFluxMap_Surface = PostProcessorFluxMapT<OpenSMOKE::FluxAnalysisMap_Surface>;
 }  // namespace pySMOKEPostProcessor
 
 #include "PostProcessorFluxMap.hpp"

@@ -56,14 +56,15 @@ OutputReader::OutputReader(void) {
 
   iSensitivityEnabled_ = false;
   iSensitivityHeterogeneousEnabled_ = false;
-  is_mechanism_heterogeneous_ = false;
   is_output_available_ = false;
+  phase_ = Phase2Kind::None;
+  initial_condensed_mass_ = 1.;
 }
 
 // Destructor
 OutputReader::~OutputReader(void) {}
 
-bool OutputReader::ReadOutput(const std::string& folder_name, bool isHeterogeneous) {
+bool OutputReader::ReadOutput(const std::string& folder_name, Phase2Kind phase) {
   path_folder_results_ = folder_name;
   boost::filesystem::path path_results = path_folder_results_ / "Output.xml";
   // In all phases, the Output.xml contains the output for all phases
@@ -77,17 +78,29 @@ bool OutputReader::ReadOutput(const std::string& folder_name, bool isHeterogeneo
   // object is reused across ReadOutput/UpdateOutput calls.
   xml_main_input.clear();
   boost::property_tree::read_xml((path_results).string(), xml_main_input);
-  is_mechanism_heterogeneous_ = isHeterogeneous;
 
-  if (is_mechanism_heterogeneous_ == true)
-    PrepareHeterogeneous();
-  else
-    Prepare();
+  RequireTags(phase);
+  phase_ = phase;
+  switch (phase_) {
+    case Phase2Kind::Surface:
+      PrepareHeterogeneous();
+      break;
+    case Phase2Kind::Solid:
+      Prepare("mass");
+      PrepareCondensed();
+      break;
+    case Phase2Kind::Liquid:
+      Prepare();
+      PrepareCondensed();
+      break;
+    default:
+      Prepare();
+  }
 
   boost::filesystem::path path_sensitivities = path_folder_results_ / "Sensitivities.xml";
   if (boost::filesystem::exists(path_sensitivities))
     iSensitivityEnabled_ = true;
-  if (is_mechanism_heterogeneous_ == true)
+  if (phase_ == Phase2Kind::Surface)
   {
     boost::filesystem::path path_sensitivities_heterogeneous_ = path_folder_results_ / "Sensitivities.Surface.xml";
     if (boost::filesystem::exists(path_sensitivities_heterogeneous_))
@@ -103,7 +116,102 @@ bool OutputReader::UpdateOutput(const std::string& folder_name) {
     throw std::invalid_argument(
         "UpdateOutput requires an output to already be loaded - call ReadOutput first");
   }  // There is a point for not having this check. Let's see, it's ok for now.
-  return ReadOutput(folder_name, is_mechanism_heterogeneous_);
+  return ReadOutput(folder_name, phase_);
+}
+
+// If kinetics is not available, the phase name must be set explicitly
+// This is due to different setups (tag names, nr of <additional> parameters)
+void OutputReader::RequireTags(Phase2Kind phase) const {
+  auto has = [&](const char* tag) {
+    return xml_main_input.get_child_optional(std::string("opensmoke.") + tag).is_initialized();
+  };
+  std::vector<std::string> required;
+  std::vector<std::string> forbidden;  // tags only another layout writes
+  const char* name = "gas";
+  switch (phase) {
+    case Phase2Kind::Surface:
+      name = "surface";
+      required = {"gas-mass-fractions", "surface-moles-fractions", "bulk-masses"};
+      break;
+    case Phase2Kind::Liquid:
+      name = "liquid";
+      required = {"mass-fractions", "mass"};
+      break;
+    case Phase2Kind::Solid:
+      name = "solid";
+      required = {"mass"};
+      forbidden = {"mass-fractions"};  // the solid solver writes <mass> instead of it
+      break;
+    default:
+      required = {"mass-fractions"};
+      forbidden = {"mass"};  // gas solvers never write it; the liquid TGA does
+  }
+  auto fail = [&](const std::string& problem) {
+    std::string found;
+    for (const char* t : {"mass-fractions", "gas-mass-fractions", "surface-moles-fractions",
+                          "bulk-masses", "solid-mass-fractions", "mass"})
+      if (has(t)) {
+        if (!found.empty()) found += ", ";
+        found += std::string("<") + t + ">";
+      }
+    if (found.empty()) found = "none";
+    throw std::invalid_argument(std::string("Output.xml does not look like a ") + name +
+                                " output: " + problem + " (species tags found: " + found +
+                                "). Check the kinetic folder or the heterogeneous_phase argument.");
+  };
+  for (const std::string& tag : required)
+    if (!has(tag.c_str())) fail("missing <" + tag + ">");
+  for (const std::string& tag : forbidden)
+    if (has(tag.c_str())) fail("unexpected <" + tag + ">");
+}
+
+void OutputReader::PrepareCondensed() {
+  // The number of <additional> columns differs between solvers/phases. The profile reader
+  // assumes the species columns follow the additional ones in file order, so check that
+  // the column indices written in the species tag agree (the first species sits at
+  // 1 + number_of_additional + 1, i.e. counter = 2 for the first additional column), and
+  // that the columns the condensed-phase analyses rely on are present.
+  const unsigned int n_additional_file = static_cast<unsigned int>(
+      string_list_additional.size() - list_of_conversion_species_.size());
+  for (unsigned int j = 0; j < column_index_of_massfractions_profiles.size(); j++) {
+    if (column_index_of_massfractions_profiles[j] != static_cast<int>(n_additional_file + 2 + j))
+      throw std::invalid_argument(
+          "Unsupported Output.xml layout: species columns do not follow the <additional> "
+          "columns contiguously (species " + std::to_string(j) + " declared at column " +
+          std::to_string(column_index_of_massfractions_profiles[j]) + ", expected " +
+          std::to_string(n_additional_file + 2 + j) + ")");
+  }
+  if (index_density == static_cast<unsigned int>(-1))
+    throw std::invalid_argument("Liquid/solid Output.xml has no \"density\" <additional> column");
+
+  const unsigned int ns = static_cast<unsigned int>(omega.size());
+  mass_over_m0.assign(ns, std::vector<double>(number_of_abscissas_, 0.));
+
+  if (phase_ == Phase2Kind::Solid) {
+    mass_over_m0 = omega;  // the <mass> profile columns are already mass_i / m0
+    initial_condensed_mass_ = 1.;
+    return;
+  }
+
+  // Liquid: trailing <mass> block, one row per point, one column per species (kg).
+  std::stringstream stream;
+  stream.str(xml_main_input.get<std::string>("opensmoke.mass"));
+  std::vector<std::vector<double>> mass(ns, std::vector<double>(number_of_abscissas_, 0.));
+  for (int i = 0; i < number_of_abscissas_; i++)
+    for (unsigned int j = 0; j < ns; j++) {
+      if (!(stream >> mass[j][i]))
+        throw std::invalid_argument("Corrupted xml file: the <mass> block is shorter than profiles-size");
+    }
+
+  // m0 = initial liquid mass, i.e. the first point's sum over the liquid species (the
+  // columns whose <profiles> fraction is non-zero; gas columns are written as 0 there).
+  double m0 = 0.;
+  for (unsigned int j = 0; j < ns; j++)
+    if (omega[j][0] != 0.) m0 += mass[j][0];
+  if (m0 <= 0.) m0 = 1.;
+  initial_condensed_mass_ = m0;
+  for (unsigned int j = 0; j < ns; j++)
+    for (int i = 0; i < number_of_abscissas_; i++) mass_over_m0[j][i] = mass[j][i] / m0;
 }
 
 void OutputReader::ReadTPMW() {
@@ -136,7 +244,7 @@ void OutputReader::SortAndIndexSpecies(const std::vector<std::string>& unsorted,
       }
 }
 
-void OutputReader::Prepare() {
+void OutputReader::Prepare(const std::string& species_tag) {
   string_list_additional.clear();
   list_of_conversion_species_.clear();
 
@@ -180,11 +288,11 @@ void OutputReader::Prepare() {
   std::vector<std::string> string_list_massfractions_unsorted;
   {
     boost::optional<boost::property_tree::ptree&> child =
-        xml_main_input.get_child_optional("opensmoke.mass-fractions");
+        xml_main_input.get_child_optional("opensmoke." + species_tag);
 
     if (child) {
       std::stringstream stream;
-      stream.str(xml_main_input.get<std::string>("opensmoke.mass-fractions"));
+      stream.str(xml_main_input.get<std::string>("opensmoke." + species_tag));
 
       unsigned int number_of_massfractions_profiles;
       stream >> number_of_massfractions_profiles;
@@ -205,7 +313,7 @@ void OutputReader::Prepare() {
       SortAndIndexSpecies(string_list_massfractions_unsorted,
                           string_list_massfractions_sorted, sorted_index);
     } else {
-      throw std::invalid_argument("Corrupted xml file: missing the mass-fractions leaf");
+      throw std::invalid_argument("Corrupted xml file: missing the " + species_tag + " leaf");
     }
   }
 
@@ -560,6 +668,8 @@ std::pair<std::vector<double>, std::vector<double>> OutputReader::GetSpeciesProf
     return std::make_pair(x, y_mass);
   }
   if (basis == "mole") {
+    if (phase_ == Phase2Kind::Solid)
+      throw std::invalid_argument("Solid Output.xml stores mass/m0, not fractions: only basis=\"mass\" is available");
     std::vector<double> y_mole(y_mass.size());
     const std::vector<double>& mw_mix = additional[index_MW];
     for (unsigned int i = 0; i < y_mass.size(); i++) {
@@ -568,6 +678,13 @@ std::pair<std::vector<double>, std::vector<double>> OutputReader::GetSpeciesProf
     return std::make_pair(x, y_mole);
   }
   throw std::invalid_argument("basis must be \"mass\" or \"mole\", got \"" + basis + "\"");
+}
+
+std::pair<std::vector<double>, std::vector<double>> OutputReader::GetMassOverM0Profile(
+    const std::string& name) const {
+  if (!IsCondensedPhase())
+    throw std::invalid_argument("mass/m0 profiles exist only for liquid/solid Output.xml");
+  return std::make_pair(additional[0], mass_over_m0[SpeciesIndexFromName(name)]);
 }
 
 const std::vector<double>& OutputReader::GetIndependentVariableProfile() const {

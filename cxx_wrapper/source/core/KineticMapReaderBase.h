@@ -93,6 +93,18 @@ class KineticMapReaderBase {
 
   virtual double MW(unsigned int index) const = 0;
 
+  // The phase's OpenSMOKEpp stoichiometric map (gas, surface, liquid or solid kinetics).
+  // Everything below is written once on top of it. The matrices are built on first use.
+  // Rows = reactions, cols = species.
+  virtual OpenSMOKE::StoichiometricMap& Stoichiometry() const = 0;
+
+  const Eigen::SparseMatrix<double>& StoichiometricMatrixReactants() const;
+  const Eigen::SparseMatrix<double>& StoichiometricMatrixProducts() const;
+
+  // Helpers of the FluxAnalysis (0-based). Only meaningful where the analysis exists.
+  void ReactionsAssociatedToSpecies(const unsigned int index, std::vector<unsigned int>& indices) const;
+  void IsReactantProduct(const unsigned int reaction_index, double& netStoichiometry) const;
+
  protected:
   std::string phase_label_;
   bool is_available_;

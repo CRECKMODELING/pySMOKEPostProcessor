@@ -42,6 +42,22 @@
 // out of a kinetics.xml/kinetics.surface.xml/... ptree already in memory.
 namespace KineticMapReaderUtils {
 
+// Silences std::cout for its lifetime: the constructors of OpenSMOKEpp's non-gas
+// thermo/kinetics maps print a lot of setup noise.
+class StdoutSilencer {
+ public:
+  StdoutSilencer() : old_buf_(std::cout.rdbuf()), null_stream_("/dev/null") {
+    std::cout.rdbuf(null_stream_.rdbuf());
+  }
+  ~StdoutSilencer() { std::cout.rdbuf(old_buf_); }
+  StdoutSilencer(const StdoutSilencer&) = delete;
+  StdoutSilencer& operator=(const StdoutSilencer&) = delete;
+
+ private:
+  std::streambuf* old_buf_;
+  std::ofstream null_stream_;
+};
+
 // Locates an optional post-processing block in a pre-existing ptree.
 // The block location is phase-specific: in gas-phase
 // <SpeciesClasses>/<ReactionClasses> are under <opensmoke><Kinetics>;
@@ -164,6 +180,83 @@ inline void ReadReactionNamesFile(const boost::filesystem::path& path,
     stream >> reaction_string;
     reaction_names.push_back(reaction_string);
   }
+}
+
+
+// Reads the phase-2 species partition of kinetics.{liquid,solid}.xml:
+// <NumberOf{tag}Species> n, <{tag}Species> names, and the (first) <MaterialDescription name>.
+// tag is "Liquid" or "Solid". Species numbering is gas first, then the n condensed ones.
+inline void ReadCondensedSpeciesBlock(const boost::property_tree::ptree& ptree,
+                                      const std::string& tag,
+                                      const unsigned int number_of_species,
+                                      unsigned int& number_of_gas_species,
+                                      unsigned int& number_of_condensed_species,
+                                      std::vector<std::string>& condensed_names,
+                                      std::string& material_name) {
+  number_of_condensed_species = ptree.get<unsigned int>("opensmoke.NumberOf" + tag + "Species");
+  if (number_of_condensed_species > number_of_species) {
+    throw std::invalid_argument("Corrupted " + tag + " kinetics: more " + tag +
+                                " species than total species");
+  }
+  number_of_gas_species = number_of_species - number_of_condensed_species;
+
+  condensed_names.clear();
+  std::istringstream names(ptree.get<std::string>("opensmoke." + tag + "Species"));
+  std::string name;
+  while (names >> name) condensed_names.push_back(name);
+  if (condensed_names.size() != number_of_condensed_species) {
+    throw std::invalid_argument("Corrupted " + tag + " kinetics: <" + tag +
+                                "Species> does not match <NumberOf" + tag + "Species>");
+  }
+
+  material_name.clear();
+  for (const boost::property_tree::ptree::value_type& child : ptree.get_child("opensmoke")) {
+    if (child.first == "MaterialDescription") {
+      material_name = child.second.get<std::string>("<xmlattr>.name", "");
+      break;
+    }
+  }
+}
+
+// @Riccardo Claude è troppo buono e fa il lavoro per te
+// Builds "A+2B=>0.5C+D" strings from a mechanism's stoichiometric matrices
+// (rows = reactions, cols = species), for phases that ship no reaction-names file.
+// reversible[j] selects "<=>" over "=>".
+inline std::vector<std::string> ReactionNamesFromStoichiometry(
+    const Eigen::SparseMatrix<double>& reactants, const Eigen::SparseMatrix<double>& products,
+    const std::vector<std::string>& species_names, const std::vector<bool>& reversible) {
+  const unsigned int nr = static_cast<unsigned int>(reactants.rows());
+  std::vector<std::vector<std::pair<int, double>>> lhs(nr), rhs(nr);
+  for (int k = 0; k < reactants.outerSize(); ++k)
+    for (Eigen::SparseMatrix<double>::InnerIterator it(reactants, k); it; ++it)
+      lhs[it.row()].push_back(std::make_pair(static_cast<int>(it.col()), it.value()));
+  for (int k = 0; k < products.outerSize(); ++k)
+    for (Eigen::SparseMatrix<double>::InnerIterator it(products, k); it; ++it)
+      rhs[it.row()].push_back(std::make_pair(static_cast<int>(it.col()), it.value()));
+
+  auto side = [&](std::vector<std::pair<int, double>>& terms) {
+    std::sort(terms.begin(), terms.end());
+    std::ostringstream out;
+    out << std::setprecision(6);
+    // explicit zero entries of the sparse matrices are not part of the reaction
+    terms.erase(std::remove_if(terms.begin(), terms.end(),
+                               [](const std::pair<int, double>& t) { return t.second == 0.; }),
+                terms.end());
+    for (unsigned int i = 0; i < terms.size(); i++) {
+      if (i > 0) out << "+";
+      if (std::fabs(terms[i].second - 1.) > 1e-12) out << terms[i].second;
+      out << species_names[terms[i].first];
+    }
+    return out.str();
+  };
+
+  std::vector<std::string> names(nr);
+  for (unsigned int j = 0; j < nr; j++) {
+    std::string arrow = "=>";
+    if (reversible[j]) arrow = "<=>";
+    names[j] = side(lhs[j]) + arrow + side(rhs[j]);
+  }
+  return names;
 }
 
 }  // namespace KineticMapReaderUtils

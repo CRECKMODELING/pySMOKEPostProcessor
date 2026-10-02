@@ -34,7 +34,7 @@
 |                                                                         |
 \*-----------------------------------------------------------------------*/
 
-// GetReactionRates_Surface, GetFormationRates_Surface. 
+// GetReactionRates_Surface, GetFormationRates_Surface.
 // These are NOT a separate class: these methods are still part of ROPA,
 // just separated to have one file per phase.
 void ROPA::RateOfProductionAnalysis_Surface(const unsigned int number_of_reactions) {
@@ -115,33 +115,17 @@ void ROPA::RateOfProductionAnalysis_Surface(const unsigned int number_of_reactio
   // evaluations, however, we consider the solid activity to be equal to 1, which is
   // also the parameter I'm passing to the ROPA function.
 
-  std::vector<int> reaction_indices;
-  std::vector<double> reaction_coefficients;
-
-  if (ropaType_ == "local") {
-    unsigned int index = 0;
-    for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
-      if (data_->additional[0][j] >= localValue_) {
-        index = j;
-        break;
-      }
-    }
+  // Evaluates the surface kinetics at one output point and fills the ROPA data.
+  auto evaluate = [&](const unsigned int point, OpenSMOKE::ROPA_Data& ropa) {
     const double Gamma =
-        data_->additional[data_->index_surface_sites_concentration]
-                         [index];  // In OpenSMOKE, this is a OpenSMOKEVectorDouble
-                                   // (more general for multiple surface phases).
+        data_->additional[data_->index_surface_sites_concentration][point];
+    // In OpenSMOKE this is a OpenSMOKEVectorDouble (more general for multiple surface  phases).
 
-    for (unsigned int j = 0; j < NSG; j++) {
-      omega[j + 1] = data_->omega[j][index];
-    }
-
-    for (unsigned int j = 0; j < NSS; j++) {
-      Z[j + 1] = data_->Z[j][index];
-    }
-    for (unsigned int j = 0; j < NSB; j++) {
-      aBulk[j + 1] = 1.;  // If, in the future, a more complex model accounting for
-                          // solid activity is introduced, this will have to be changed
-    }
+    for (unsigned int j = 0; j < NSG; j++) omega[j + 1] = data_->omega[j][point];
+    for (unsigned int j = 0; j < NSS; j++) Z[j + 1] = data_->Z[j][point];
+    // If, in the future, a more complex model accounting for solid activity is
+    // introduced, the bulk activity below will have to be changed
+    for (unsigned int j = 0; j < NSB; j++) aBulk[j + 1] = 1.;
 
     // Calculates mole fractions
     double MWmix;
@@ -149,12 +133,10 @@ void ROPA::RateOfProductionAnalysis_Surface(const unsigned int number_of_reactio
                                                                   omega.GetHandle());
 
     // Calculates gas-phase concentrations
-    const double P_Pa = data_->additional[data_->index_P][index];
-    const double T = data_->additional[data_->index_T][index];
+    const double P_Pa = data_->additional[data_->index_P][point];
+    const double T = data_->additional[data_->index_T][point];
     const double cTot = P_Pa / PhysicalConstants::R_J_kmol / T;
     Product(cTot, x, &cGas);
-
-    OpenSMOKE::ROPA_Data ropa;
 
     // Calculates formations rates
     data_->kineticsMapSurfaceXML->SetTemperature(T);
@@ -169,126 +151,49 @@ void ROPA::RateOfProductionAnalysis_Surface(const unsigned int number_of_reactio
                                                 aBulk.GetHandle(), &Gamma);
     // Performs ROPA
     data_->kineticsMapSurfaceXML->RateOfProductionAnalysis(ropa);
+  };
 
-    MergePositiveAndNegativeBars(ropa.production_reaction_indices[index_of_species],
-                                 ropa.destruction_reaction_indices[index_of_species],
-                                 ropa.production_coefficients[index_of_species],
-                                 ropa.destruction_coefficients[index_of_species],
-                                 reaction_indices, reaction_coefficients);
+  RunROPA(number_of_reactions, index_of_species, evaluate);
+}
 
-  } else {
-    // Global/Region ROPA
-    unsigned int index_min = 0;
-    unsigned int index_max = data_->number_of_abscissas_ - 1;
-    if (ropaType_ == "region") {
-      for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
-        if (data_->additional[0][j] >= lowerBound_) {
-          index_min = j;
-          break;
-        }
-      }
-      for (unsigned int j = index_min; j < data_->number_of_abscissas_; j++) {
-        if (data_->additional[0][j] >= upperBound_) {
-          index_max = j;
-          break;
-        }
-      }
-      if (index_min == index_max) {
-        if (index_max == data_->number_of_abscissas_ - 1)
-          index_min = index_max - 1;
-        else
-          index_max = index_min + 1;
-      }
+// Flux analysis on the surface reactions, at the local point (like the gas one).
+// Only surface reactions are analysed (see FluxAnalysisMap_Surface): species are indexed
+// gas, then site, then bulk, so the graph can start from (and reach) any of them.
+void ROPA::FluxAnalysis_Surface() {
+  const auto& names = data_->thermodynamicsMapSurfaceXML->NamesOfSpecies();
+  const auto it_species = std::find(names.begin(), names.end(), species_);
+  if (it_species == names.end())
+    throw std::invalid_argument("Species not found in any phase!");
+  const unsigned int index_of_species = std::distance(names.begin(), it_species);
+
+  const auto& elements = data_->thermodynamicsMapSurfaceXML->elements();
+  const auto it_element = std::find(elements.begin(), elements.end(), element_);
+  if (it_element == elements.end())
+    throw std::invalid_argument("Please select one of the available elements!");
+  const unsigned int index_element = std::distance(elements.begin(), it_element);
+
+  if (data_->thermodynamicsMapSurfaceXML->atomic_composition()(index_of_species,
+                                                               index_element) == 0.)
+    throw std::invalid_argument(
+        "The selected species does not contain the selected element");
+
+  // Local point
+  unsigned int index = 0;
+  for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
+    if (data_->additional[0][j] >= localValue_) {
+      index = j;
+      break;
     }
-
-    const double delta =
-        data_->additional[0][index_max] - data_->additional[0][index_min];
-
-    std::vector<double> global_production_coefficients;
-    std::vector<double> global_destruction_coefficients;
-    std::vector<unsigned int> global_production_reaction_indices;
-    std::vector<unsigned int> global_destruction_reaction_indices;
-
-    for (unsigned int idx = index_min; idx < index_max - 1; idx++) {
-      const double Gamma =
-          data_->additional[data_->index_surface_sites_concentration][idx];
-      // In OpenSMOKE, this is a OpenSMOKEVectorDouble (more general for multiple
-      // phases).
-
-      for (unsigned int j = 0; j < NSG; j++) omega[j + 1] = data_->omega[j][idx];
-      for (unsigned int j = 0; j < NSS; j++) Z[j + 1] = data_->Z[j][idx];
-      for (unsigned int j = 0; j < NSB; j++) aBulk[j + 1] = 1.;
-      // If, in the future, a more complex model accounting for solid activity is
-      // introduced, this will have to be changed
-
-      // Calculates mole fractions
-      double MWmix;
-      data_->thermodynamicsMapXML->MoleFractions_From_MassFractions(x.GetHandle(), MWmix,
-                                                                    omega.GetHandle());
-      // Calculates concentrations
-      const double P_Pa = data_->additional[data_->index_P][idx];
-      const double T = data_->additional[data_->index_T][idx];
-      const double cTot = P_Pa / PhysicalConstants::R_J_kmol / T;
-      Product(cTot, x, &cGas);
-
-      OpenSMOKE::ROPA_Data ropa;
-      // Calculates formations rates heterogeneous
-      data_->kineticsMapSurfaceXML->SetTemperature(T);
-      data_->kineticsMapSurfaceXML->SetPressure(P_Pa);
-      // Why are we setting T,P in thermo map? It does not seem to be used? (In standard
-      // ROPA it is the same)
-      data_->thermodynamicsMapSurfaceXML->SetTemperature(T);
-      data_->thermodynamicsMapSurfaceXML->SetPressure(P_Pa);
-
-      data_->kineticsMapSurfaceXML->KineticConstants();
-      data_->kineticsMapSurfaceXML->ReactionRates(cGas.GetHandle(), Z.GetHandle(),
-                                                  aBulk.GetHandle(), &Gamma);
-      // Performs ROPA
-      data_->kineticsMapSurfaceXML->RateOfProductionAnalysis(ropa);
-
-      if (ropa.production_coefficients[index_of_species].size() !=
-              ropa.production_reaction_indices[index_of_species].size() ||
-          ropa.destruction_coefficients[index_of_species].size() !=
-              ropa.destruction_reaction_indices[index_of_species].size()) {
-        throw std::invalid_argument("SSS");
-      }
-
-      if (idx == index_min) {
-        global_production_coefficients.resize(
-            ropa.production_coefficients[index_of_species].size());
-        global_destruction_coefficients.resize(
-            ropa.destruction_coefficients[index_of_species].size());
-        global_production_reaction_indices =
-            ropa.production_reaction_indices[index_of_species];
-        global_destruction_reaction_indices =
-            ropa.destruction_reaction_indices[index_of_species];
-      }
-
-      const double dt =
-          (data_->additional[0][idx + 1] - data_->additional[0][idx]) / delta;
-
-      for (unsigned int k = 0; k < ropa.production_coefficients[index_of_species].size(); k++)
-        global_production_coefficients[k] +=
-            dt * ropa.production_coefficients[index_of_species][k];
-
-      for (unsigned int k = 0; k < ropa.destruction_coefficients[index_of_species].size(); k++)
-        global_destruction_coefficients[k] +=
-            dt * ropa.destruction_coefficients[index_of_species][k];
-    }
-    MergePositiveAndNegativeBars(
-        global_production_reaction_indices, global_destruction_reaction_indices,
-        global_production_coefficients, global_destruction_coefficients, 
-        reaction_indices, reaction_coefficients);
   }
+  OpenSMOKE::OpenSMOKEVectorDouble r;
+  data_->SurfaceReactionRatesAt(index, r);
 
-  coefficients_.resize(std::min<int>(number_of_reactions, reaction_coefficients.size()));
-  reactions_.resize(std::min<int>(number_of_reactions, reaction_coefficients.size()));
-
-  for (int i = 0; i < std::min<int>(number_of_reactions, reaction_coefficients.size());
-       i++) {
-    coefficients_[i] = reaction_coefficients[i];
-    reactions_[i] = reaction_indices[i];
-  }
+  pySMOKEPostProcessor::PostProcessorFluxMap_Surface flux_analysis(
+      *data_->thermodynamicsMapXML, *data_->kineticsMapXML,
+      *data_->thermodynamicsMapSurfaceXML, *data_->kineticsMapSurfaceXML);
+  flux_analysis.SetHeterogeneous(true);
+  flux_analysis.SetReactionRatesSurface(r.Size(), r.GetHandle());
+  RunFluxAnalysis(flux_analysis, index_element, index_of_species);
 }
 
 void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_indices,
@@ -300,10 +205,17 @@ void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_in
   }
 
   const unsigned int NR = data_->kineticsMapSurfaceXML->NumberOfReactions();
+  const unsigned int numberOfReactions = reaction_indices.size();
+  for (unsigned int k = 0; k < numberOfReactions; k++)
+    if (reaction_indices[k] >= NR)
+      throw std::out_of_range("ROPA::GetReactionRates: reaction index out of range: " +
+                              std::to_string(reaction_indices[k]));
+
   // Calculate the reaction rates
   {
     sumOfRates_.resize(data_->number_of_abscissas_);
-    reactionRates_.resize(NR, std::vector<double>(data_->number_of_abscissas_, 1));
+    reactionRates_.resize(numberOfReactions,
+                          std::vector<double>(data_->number_of_abscissas_, 1));
 
     const unsigned int NSG = data_->thermodynamicsMapSurfaceXML->number_of_gas_species();
     const unsigned int NSS = data_->thermodynamicsMapSurfaceXML->number_of_site_species();
@@ -354,14 +266,14 @@ void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_in
 
       if (sum_rates) {
         double sum_rate = 0.;
-        for (unsigned int k = 0; k < NR; k++) {
+        for (unsigned int k = 0; k < numberOfReactions; k++) {
           double multiplication_factor = 1;
           const unsigned int j = reaction_indices[k] + 1;
           sum_rate += multiplication_factor * r[j];
         }
         sumOfRates_[idx] = sum_rate;
       } else {
-        for (unsigned int k = 0; k < NR; k++) {
+        for (unsigned int k = 0; k < numberOfReactions; k++) {
           double multiplication_factor = 1;
           const unsigned int j = reaction_indices[k] + 1;
           reactionRates_[k][idx] = r[j];
@@ -396,7 +308,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
 
   {
     for (unsigned int j = 0; j < NSG; j++) {
-      if (species_ == data_->string_list_massfractions_sorted[j]) {
+      if (selected_species == data_->string_list_massfractions_sorted[j]) {
         species_not_found = false;
         phase_of_species = 0;
         break;
@@ -405,7 +317,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
 
     if (species_not_found == true) {
       for (unsigned int j = 0; j < NSS; j++) {
-        if (species_ == data_->string_list_surfacefractions_sorted[j]) {
+        if (selected_species == data_->string_list_surfacefractions_sorted[j]) {
           species_not_found = false;
           phase_of_species = 1;
           break;
@@ -414,7 +326,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
     }
     if (species_not_found == true) {
       for (unsigned int j = 0; j < NSB; j++) {
-        if (species_ == data_->string_list_bulkmasses_sorted[j]) {
+        if (selected_species == data_->string_list_bulkmasses_sorted[j]) {
           species_not_found = false;
           phase_of_species = 2;
           break;
@@ -434,7 +346,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
         for (unsigned int k = 0; k < data_->string_list_massfractions_sorted.size();
              k++) {
           if (selected_species == data_->string_list_massfractions_sorted[k]) {
-            formation_rates_to_plot[j + 1] = k;
+            formation_rates_to_plot[j + 1] = data_->sorted_index[k];
             break;
           }
         }
@@ -444,7 +356,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
         for (unsigned int k = 0; k < data_->string_list_surfacefractions_sorted.size();
              k++) {
           if (selected_species == data_->string_list_surfacefractions_sorted[k]) {
-            formation_rates_to_plot[j + 1] = k + NSG;
+            formation_rates_to_plot[j + 1] = NSG + data_->sorted_index_surface[k];
             break;
           }
         }
@@ -453,7 +365,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
       for (unsigned int j = 0; j < n_selected_species; j++) {
         for (unsigned int k = 0; k < data_->string_list_bulkmasses_sorted.size(); k++) {
           if (selected_species == data_->string_list_bulkmasses_sorted[k]) {
-            formation_rates_to_plot[j + 1] = k + NSG + NSS;
+            formation_rates_to_plot[j + 1] = NSG + NSS + data_->sorted_index_bulk[k];
             break;
           }
         }
@@ -519,7 +431,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
             D.GetHandle());
       }
 
-      const unsigned k = data_->sorted_index[formation_rates_to_plot[1]] + 1;
+      const unsigned k = formation_rates_to_plot[1] + 1;
       if (type == "net")
         formationRates_[index] = P[k] - D[k];
       else if (type == "production")

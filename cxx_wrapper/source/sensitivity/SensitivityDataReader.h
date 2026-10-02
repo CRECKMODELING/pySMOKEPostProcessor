@@ -35,27 +35,30 @@
 |                                                                         |
 \*-----------------------------------------------------------------------*/
 
+// LG Renamed from Sensitivities_Database for clarity
 #ifndef SENSITIVITYDATAREADER_H
 #define SENSITIVITYDATAREADER_H
 
 #include "core/PostProcessorCore.h"
 #include "core/Utilities.h"
 
-// Which phase's Sensitivities*.xml/reaction table to read - renamed from
-// Sensitivities_Database.
+// The phase (Phase2Kind, None = gas) selects which Sensitivities*.xml/reaction table is read
+
 // Gas vs. surface used to be two classes
 // (Sensitivities_Database / Sensitivities_Database_Surface)
 // with near-duplicated ReadParentFile/ReadFromChildFile bodies (the surface
 // one was already phase-branching internally via a heterogeneousSensitivity_
 // bool - this just promotes that bool to a proper enum and drops the second
 // class.
-// Liquid/Solid sensitivity is unimplemented, not just untested - there is no partial
-// Phase::Liquid/Phase::Solid path here at all
-enum class Phase { Gas, Surface };
+// Liquid/Solid (BioSMOKE / MicrogravityDroplet solvers): same Sensitivities.<name>.xml
+// naming as gas, one parameter per reaction of the phase-2 kinetics (no fall-off kInf
+// entries), and the sensitivity variable is mass_i/m0 (OutputReader::mass_over_m0)
+// rather than a gas mole fraction.
+
 
 class SensitivityDataReader {
  public:
-  explicit SensitivityDataReader(Phase phase = Phase::Gas);
+  explicit SensitivityDataReader(Phase2Kind phase = Phase2Kind::None);
   virtual ~SensitivityDataReader(void);
 
   void SetResults(PostProcessorCore *data);
@@ -90,7 +93,7 @@ class SensitivityDataReader {
 
  protected:
   PostProcessorCore *data_;
-  Phase phase_;
+  Phase2Kind phase_;
 
   unsigned int number_of_variables_;
   unsigned int number_of_parameters_;

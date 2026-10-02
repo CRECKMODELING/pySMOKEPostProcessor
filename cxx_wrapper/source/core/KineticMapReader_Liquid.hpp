@@ -59,18 +59,19 @@ bool KineticMapReader_Liquid::Load(const std::string& folder_name) {
 
   // Same stdout-suppression precaution taken for the surface map constructor -
   // OpenSMOKEpp's non-gas map constructors tend to print a lot of setup noise.
-  std::streambuf* old_buf = std::cout.rdbuf();
-  std::ofstream null_stream("/dev/null");
-  std::cout.rdbuf(null_stream.rdbuf());
+  {
+  KineticMapReaderUtils::StdoutSilencer silence;
 
   thermodynamicsMap_ = new OpenSMOKE::ThermodynamicsMap_Liquid_CHEMKIN(ptree);
   // Material 1 (1-based): the single-non-gas-phase assumption this whole
   // design makes means there is always exactly one liquid material to pick.
   kineticsMap_ = new OpenSMOKE::KineticsMap_Liquid_CHEMKIN(*thermodynamicsMap_, ptree, 1u);
 
-  std::cout.rdbuf(old_buf);
+  }
 
   species_names_ = thermodynamicsMap_->NamesOfSpecies();
+
+  ReadCondensedBlock(ptree, "Liquid");
 
   KineticMapReaderUtils::ReadReactionNamesFile(folder / "reaction_names.liquid.xml",
                                                kineticsMap_->NumberOfReactions(), reaction_names_);
