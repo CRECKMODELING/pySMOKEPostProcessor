@@ -1925,6 +1925,29 @@ untouched (its bulk term is still the unconverted one); remove the guard
 surface path was only checked on a synthetic \pkg{Output.xml}, never on a real
 run. \pkg{FluxAnalysisByClass} on surface is rate-based and unaffected.
 
+\section{Net flux in the flux-analysis graphs}
+
+\pkg{net\_flux=True} (off by default, so existing graphs are unchanged) is
+implemented without touching OpenSMOKE++. \pkg{PostProcessorFluxMapT::NetFluxes()}
+runs between \pkg{GloballyAnalyze} and \pkg{CalculateThickness}, so the
+thickness and label code is shared with the raw graph. Points worth knowing:
+\begin{itemize}
+\item OpenSMOKE++ only keeps each node's own top edges, so the opposite flux is
+  asked again for the other node with width and threshold pruning off (virtual
+  \pkg{AnalyzeNetFluxes}, hence the surface variant works too). A threshold of
+  exactly 0 would stop at the first edge, so the smallest positive double is
+  used. Cost: one extra call per distinct node of the graph.
+\item Both directions carry the same $n_a n_b$ weighting, so subtracting them is
+  consistent; percentages stay relative to the source node's \emph{gross}
+  total, so a node's edges no longer sum to 100\%.
+\item A dropped edge also drops everything only reachable through it, so the
+  net graph can be much sparser than the raw one. At a near-equilibrium point
+  it can nearly vanish (the \pkg{C(B)} production graph of \pkg{Surface\_Data}
+  at $t=0.001$ goes from 29 edges to 1): that is the physical net, not a bug.
+\item The class graph does the same inside its breadth-first walk
+  (\pkg{matrix[a][b] - matrix[b][a]}); the returned matrix stays gross.
+\end{itemize}
+
 \section{\texttt{np.trapz} / \texttt{np.trapezoid}}
 
 \pkg{np.trapz} was removed in NumPy 2.0 (renamed \pkg{np.trapezoid});
@@ -2764,14 +2787,14 @@ notebook, cell-split with Markdown commentary and inline-rendered plots
 \endhead
 \pkg{RateOfProductionAnalysis.ipynb} & \pkg{RateOfProductionAnalysis\_1.py} \\
 \pkg{Sensitivity Analysis.ipynb}, \pkg{Sensitivity\_Coefficients.ipynb} & \pkg{SensitivityAnalysis\_1.py} \\
-\pkg{FluxAnalysis.ipynb} & \pkg{flux.py} \\
+\pkg{FluxAnalysis.ipynb} & \pkg{flux.py}, plus the same analysis with \pkg{net\_flux=False} and \pkg{True} side by side \\
 \pkg{Formation\_Rates.ipynb} & \pkg{GetFormationRates} (Chapter 5) \\
 \pkg{Reaction\_Rates.ipynb} & \pkg{ReactionRates.py} \\
 \pkg{Reaction\_Classes.ipynb} & \pkg{get\_sortedrxns}/\pkg{process\_classes} (Chapter~\ref{ch:orchestration}) \\
 \pkg{Reaction\_Rates\_byclass.ipynb}, \pkg{Reaction\_Rates\_byclass\_Surface.ipynb} & \pkg{ROPAbyClass.py}, reaction-rate-by-class on gas/surface \\
 \pkg{Cumulative-Rates.ipynb} & \pkg{script\_utils.cumulative\_rates} \\
 \pkg{Reaction\_Classes\_FDI.ipynb} & multi-simulation FDI comparison (temperature sweep in \pkg{ReactionClasses/}) \\
-\pkg{SpeciesClasses.ipynb} & \pkg{SpeciesClasses.py} \\
+\pkg{SpeciesClasses.ipynb} & \pkg{SpeciesClasses.py}, plus the class graph redrawn with \pkg{net\_flux=True} \\
 \pkg{ROPA\_Surface.ipynb} & \pkg{ROPA\_species.py} \\
 \pkg{Sensitivity\_Surface.ipynb} & \pkg{SensitivitySurface.py} \\
 \pkg{Deposition.ipynb} & \pkg{DepositionROPA.py} \\
