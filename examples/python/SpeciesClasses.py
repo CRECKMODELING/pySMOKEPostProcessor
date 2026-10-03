@@ -40,6 +40,7 @@ res = pp.FluxAnalysisByClass(
     threshold=1.0,
     local_value=0.5,
     carbon_weighted=True,
+    net_flux=False,   # True: the graph draws one arrow per pair of classes, with the net flux
 )
 
 print(res["matrix"])

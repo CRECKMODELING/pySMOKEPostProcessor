@@ -12,7 +12,7 @@ pp = PostProcessor(kineticFolder, resultsFolder)
 
 target_species = "CH4"
 
-# global_sensitivity = pp.SensitivityAnalysis_Surface(target=target_species,
+# global_sensitivity = pp.SensitivityAnalysis(target=target_species,
 #                                             sensitivity_type='global',
 #                                             number_of_reactions=10,
 #                                             ordering_type='peak-values',
@@ -24,7 +24,7 @@ target_species = "CH4"
 # fig_1.set_size_inches(10, 6)
 # fig_1.tight_layout()
 
-global_sensitivity = pp.SensitivityAnalysis_Surface(target=target_species,
+global_sensitivity = pp.SensitivityAnalysis(target=target_species,
                                             sensitivity_type='global',
                                             number_of_reactions=20,
                                             ordering_type='peak-values',

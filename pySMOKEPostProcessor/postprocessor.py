@@ -668,10 +668,16 @@ class PostProcessor:
         threshold: float = 0,
         local_value: float = 0.01,
         heterogeneous_reactions: bool = False,
+        net_flux: bool = False,
     ):
         """
         Element flux graph around `species`, at the point where the independent
         variable reaches `local_value`.
+
+        net_flux: draw one arrow per pair of species, carrying the net flux
+            F(a->b) - F(b->a) (dropped if not positive; species no longer reachable from
+            `species` are dropped too). False gives the raw OpenSMOKE graph, which can
+            show both a->b and b->a. Labels stay relative to the source node's gross total.
 
         heterogeneous_reactions: analyse the surface reactions instead of the gas ones.
             Consistently with the heterogeneous ROPA, only surface reactions
@@ -693,6 +699,7 @@ class PostProcessor:
         widget.setThickness(thickness)
         widget.setThicknessLogScale(thickness_log_scale)
         widget.setLabelType(label_type)
+        widget.setNetFlux(net_flux)
         widget.setDepth(depth)
         widget.setWidth(width)
         widget.setThreshold(threshold)
@@ -832,6 +839,7 @@ class PostProcessor:
         threshold: float = 0.02,
         local_value: float = 0.01,
         carbon_weighted: bool = True,
+        net_flux: bool = False,
         auto_prune_diagonal: bool = True,
         heterogeneous_reactions: bool = False,
     ) -> dict:
@@ -860,6 +868,10 @@ class PostProcessor:
             flux_per_class=True  (default): ``class_name`` -- walk from that class.
             flux_per_class=False:           ``species_name`` -- walk from the
                                             class that contains that species.
+
+        net_flux (default False):
+            Graph only: one arrow per pair of classes with the net flux, flux(a->b) - flux(b->a),
+            percentages relative to the node's total net flux. "matrix" stays the gross directed matrix.
 
         carbon_weighted (default True):
             True  -- OpenSMOKE's element-flux weighting n_i*n_j*|R_r| / N_C,r
@@ -917,6 +929,7 @@ class PostProcessor:
         widget.setThickness(thickness)
         widget.setThicknessLogScale(thickness_log_scale)
         widget.setLabelType(label_type)
+        widget.setNetFlux(net_flux)
         widget.setDepth(depth)
         widget.setWidth(width)
         widget.setThreshold(threshold)

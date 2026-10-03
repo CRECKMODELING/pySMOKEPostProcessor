@@ -152,6 +152,8 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
       .def("setThicknessLogScale", &ROPA::SetThicknessLogScale,
            py::call_guard<py::gil_scoped_release>())
       .def("setLabelType", &ROPA::SetLabelType, py::call_guard<py::gil_scoped_release>())
+      .def("setNetFlux", &ROPA::SetNetFlux, py::arg("net_flux") = false,
+           py::call_guard<py::gil_scoped_release>())
 
       .def("reactions", &ROPA::reactions, py::call_guard<py::gil_scoped_release>())
       .def("coefficients", &ROPA::coefficients, py::call_guard<py::gil_scoped_release>())
@@ -240,6 +242,8 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::call_guard<py::gil_scoped_release>())
       .def("setThicknessLogScale", &SpeciesClass::SetThicknessLogScale,
            py::arg("thicknesslogscale") = true, py::call_guard<py::gil_scoped_release>())
+      .def("setNetFlux", &SpeciesClass::SetNetFlux, py::arg("net_flux") = false,
+           py::call_guard<py::gil_scoped_release>())
       .def("setWidth", &SpeciesClass::SetWidth, py::arg("width") = 3,
            py::call_guard<py::gil_scoped_release>())
       .def("setDepth", &SpeciesClass::SetDepth, py::arg("depth") = 2,

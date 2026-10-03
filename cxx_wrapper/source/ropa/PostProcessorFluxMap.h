@@ -38,6 +38,11 @@
 #ifndef POST_PROCESSOR_FLUX_MAP
 #define POST_PROCESSOR_FLUX_MAP
 
+#include <limits>
+#include <map>
+#include <queue>
+#include <set>
+
 namespace pySMOKEPostProcessor {
 // Collects the flux-analysis graph (edges + thickness + label) into vectors instead of
 // writing a .dot file. Templated on the OpenSMOKE flux map it decorates, so gas and
@@ -49,6 +54,10 @@ class PostProcessorFluxMapT : public FluxMapBase {
  public:
   using FluxMapBase::FluxMapBase;  // same constructors as the map being decorated
 
+  // Replaces every edge a -> b of the walked graph by its net flux, F(a->b) - F(b->a),
+  // and drops it when that is not positive; nodes no longer reachable from the seed are
+  // dropped too. Call after GloballyAnalyze() and before CalculateThickness().
+  void NetFluxes();
   void ComputeFluxAnalysis();
   void ComputeValues(const unsigned int index_j, std::vector<unsigned int>& local_indices,
                      std::vector<double>& local_thickness, std::vector<double>& local_normal_fluxes,

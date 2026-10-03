@@ -53,6 +53,7 @@ SpeciesClass::SpeciesClass() {
   thickness_ = "relative";
   label_type_ = "relative";
   thicknesslogscale_ = true;
+  net_flux_ = false;
   carbon_weighted_ = true;
   flux_per_class_ = true;
   auto_prune_diagonal_ = true;
@@ -106,6 +107,8 @@ void SpeciesClass::SetLabelType(const std::string type) {
 void SpeciesClass::SetThicknessLogScale(const bool thicknesslogscale) {
   thicknesslogscale_ = thicknesslogscale;
 }
+
+void SpeciesClass::SetNetFlux(const bool net_flux) { net_flux_ = net_flux; }
 
 void SpeciesClass::SetWidth(const int width) { width_ = width; }
 
@@ -487,8 +490,10 @@ void SpeciesClass::FluxByClass() {
       double f;
       if (follow_incoming) {
         f = flux_matrix_[k][cur];  // carbon flowing INTO cur from k
+        if (net_flux_) f -= flux_matrix_[cur][k];  // minus what flows back out
       } else {
         f = flux_matrix_[cur][k];  // carbon flowing OUT OF cur into k
+        if (net_flux_) f -= flux_matrix_[k][cur];  // minus what flows back in
       }
       if (f <= 0.) continue;
       cand.push_back(std::make_pair(f, static_cast<int>(k)));

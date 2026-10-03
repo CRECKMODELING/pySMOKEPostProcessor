@@ -94,6 +94,7 @@ class ROPA {
   void SetThreshold(const double threshold);
 
   void SetThicknessLogScale(bool thicknesslogscale);
+  void SetNetFlux(bool net_flux);  // flux analysis: one net arrow per pair of species
 
   void SetLabelType(std::string type);
 
@@ -164,6 +165,7 @@ class ROPA {
   int depth_;
   double threshold_;
   bool thicknesslogscale_;
+  bool net_flux_;
   std::string label_type_;
 
   std::vector<unsigned int> reactions_;

@@ -104,6 +104,8 @@ class SpeciesClass {
   void SetThickness(const std::string thickness);  // absolute | relative
   void SetLabelType(const std::string type);       // absolute | relative
   void SetThicknessLogScale(const bool thicknesslogscale);
+  void SetNetFlux(
+      const bool net_flux);  // graph: net arrow per pair of classes (default true)
   void SetWidth(const int width);             // max links per class node (graph)
   void SetDepth(const int depth);             // class-graph generations from the target
   void SetThreshold(const double threshold);  // min % of a node's flux to keep a link
@@ -169,6 +171,7 @@ class SpeciesClass {
   std::string thickness_;
   std::string label_type_;
   bool thicknesslogscale_;
+  bool net_flux_;
   bool carbon_weighted_;
   bool flux_per_class_;
   bool auto_prune_diagonal_;

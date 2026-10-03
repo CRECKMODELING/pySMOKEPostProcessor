@@ -43,6 +43,7 @@
 ROPA::ROPA() {
   ropaType_ = "global";
   species_ = "";
+  net_flux_ = false;
 
   localValue_ = 0;
   upperBound_ = 0;
@@ -94,6 +95,8 @@ void ROPA::SetDepth(const int depth) { depth_ = depth; }
 void ROPA::SetThreshold(const double threshold) { threshold_ = threshold; }
 
 void ROPA::SetThicknessLogScale(bool thicknesslogscale) { thicknesslogscale_ = thicknesslogscale; }
+
+void ROPA::SetNetFlux(bool net_flux) { net_flux_ = net_flux; }
 
 void ROPA::SetLabelType(std::string type) {
   if (type != "absolute" && type != "relative")
@@ -876,6 +879,7 @@ void ROPA::RunFluxAnalysis(FluxMap& flux_analysis, const unsigned int index_elem
   std::vector<unsigned int> important_indices;
   important_indices.push_back(index_of_species);
   flux_analysis.GloballyAnalyze(important_indices, 0);
+  if (net_flux_) flux_analysis.NetFluxes();
   flux_analysis.CalculateThickness();
 
   flux_analysis.ComputeFluxAnalysis();

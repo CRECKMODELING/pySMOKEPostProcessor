@@ -321,23 +321,24 @@ Every entry links to its full description later in this part.
 \pkg{PostProcessor(kineticFolder, outputFolder, heterogeneous\_phase)} & construct; either input alone is enough for the methods that need only that one \\
 \pkg{.updateOutput(outputFolder)} & re-point at a new \pkg{Output.xml}, same mechanism, no re-parse \\
 \pkg{.getSpeciesProfile(name, basis, as\_dataframe)} & raw species mass/mole-fraction profile \\
+\pkg{.getMassProfile(name, as\_dataframe)} & $m_i/m_0$ profile of a liquid or solid output \\
 \pkg{.getIndependentVariableProfile(as\_dataframe)} & time / spatial coordinate profile \\
 \pkg{.getTemperatureProfile} / \pkg{.getPressureProfile} / \pkg{.getDensityProfile} / \pkg{.getViscosityProfile} / \pkg{.getYSootProfile} & raw \pkg{<additional>} column profiles \\
-\pkg{.RateOfProductionAnalysis(species, ropa\_type, ..., heterogeneous\_reactions)} & ROPA, gas or (with \pkg{heterogeneous\_reactions=True}) surface ROPA on a mechanism \\
+\pkg{.RateOfProductionAnalysis(species, ropa\_type, ..., heterogeneous\_reactions)} & ROPA, gas or (with \pkg{heterogeneous\_reactions=True}) surface/liquid ROPA (solid raises) \\
 \pkg{.RateOfProductionAnalysis2D(species, ropa\_type, ...)} & ROPA for 2D/3D simulations \\
 \pkg{.convert\_tomass(ropa\_coefficients, species)} & mole $\to$ mass unit conversion for a ROPA result \\
 \pkg{.GetReactionRates(reaction\_name/reaction\_index, ...)} & full-profile reaction rate(s) \\
 \pkg{.GetFormationRates(formation\_rate\_type, species, units, heterogeneous\_reactions)} & full-profile species formation rate \\
-\pkg{.SensitivityAnalysis(target, sensitivity\_type, ...)} & sensitivity analysis, homogeneous mechanism \\
-\pkg{.SensitivityAnalysis\_Surface(target, ...)} & sensitivity analysis, coupled gas+surface mechanism \\
+\pkg{.SensitivityAnalysis(target, sensitivity\_type, ..., heterogeneous\_sensitivity)} & sensitivity analysis, gas or (with \pkg{heterogeneous\_sensitivity=True}) surface/liquid/solid \\
 \pkg{.SensitivityCoefficients(target, ...)} & \textit{time/coordinate evolution of the sensitivity coefficients} \\
-\pkg{.FluxAnalysis(species, element, flux\_analysis\_type, ...)} & species-to-species element flux graph \\
+\pkg{.FluxAnalysis(species, element, flux\_analysis\_type, ..., heterogeneous\_reactions)} & species-to-species element flux graph, gas or surface reactions \\
 \pkg{.ElementalDistributionByClass(element, normalize)} & element distribution across species classes \\
 \pkg{.ElementMolesBySpecies(element)} & element distribution across individual species \\
 \pkg{.FluxAnalysisByClass(element, flux\_analysis\_type, ...)} & class-to-class element flux matrix + graph \\
 \pkg{.dfSootProperties} & attribute: full \pkg{<SootProperties>} BIN table \\
 \pkg{.SootPSD(local\_value, particle\_type, diameter\_type, ...)} & soot particle size distribution \\
 \pkg{.getFvSootProfile(as\_dataframe, min\_section)} & soot volume fraction $f_v$ along the abscissa \\
+\pkg{.getFvProfileByClass(as\_dataframe, min\_section)} & $f_v$ split by soot species class \\
 \pkg{.getSSASootProfile(as\_dataframe, min\_section)} & mean soot specific surface area along the abscissa \\
 \pkg{.getHtoCSootProfile(as\_dataframe, min\_section, weighting)} & mean soot H/C along the abscissa \\
 \bottomrule
@@ -456,6 +457,16 @@ kinetic mechanism.
 \returns \pkg{(x, y)} as \pkg{numpy.ndarray} pairs (independent variable,
 species profile), or a one-column \pkg{DataFrame} if \pkg{as\_dataframe=True}.
 
+\pymethod{getMassProfile(name, as\_dataframe=False)}
+
+$m_i/m_0$ of one species of a \emph{liquid} or \emph{solid} output, $m_0$
+being the initial condensed-phase mass. A liquid output lists gas and liquid
+species (the gas species' masses are included, e.g.\ an evolved \pkg{C2H4});
+a solid output only stores $m_i/m_0$ already, so $m_0$ itself is not
+available.
+\returns \pkg{(x, y)} as \pkg{numpy.ndarray} pairs, or a one-column
+\pkg{DataFrame} if \pkg{as\_dataframe=True}.
+
 \pymethod{getIndependentVariableProfile(as\_dataframe=False)}
 
 The independent variable is time for batch reactor, length for a flame, and either time or axial coordinate for plug flow reactor, based on the simulation setup ---
@@ -542,7 +553,13 @@ region_ropa = pp.RateOfProductionAnalysis(species="H2", ropa_type="region",
 
 A coupled gas+surface (deposition) mechanism uses this same method with
 \pkg{heterogeneous\_reactions=True} to run the ROPA on the surface reaction
-set instead of a separate \pkg{\_Surface} call:
+set instead of a separate \pkg{\_Surface} call. The same flag selects the
+\emph{liquid} reactions of a liquid mechanism (e.g.\ the
+\pkg{Liquid\_Droplet} fixture, \pkg{examples/liquid/ROPA\_Liquid.py}).
+\textbf{Solid} kinetics have no ROPA --- OpenSMOKE++ provides no primitive for
+it --- and the call raises; use the reaction/formation rates
+(\pkg{GetReactionRates}, \pkg{GetFormationRates}) and the sensitivities
+instead.
 
 \begin{lstlisting}[language=Python]
 gas_ropa = pp.RateOfProductionAnalysis("CH4", ropa_type="global",
@@ -632,7 +649,7 @@ Formation-rate profile of a single species (all reactions combined).
 
 \chapter{Sensitivity Analysis}
 
-\pymethod{SensitivityAnalysis(target, sensitivity\_type, ordering\_type="peak-values", normalization\_type="max-value", local\_value=0, lower\_value=0, upper\_value=0, number\_of\_reactions=10) -> dict}
+\pymethod{SensitivityAnalysis(target, sensitivity\_type, ordering\_type="peak-values", normalization\_type="max-value", local\_value=0, lower\_value=0, upper\_value=0, number\_of\_reactions=10, heterogeneous\_sensitivity=False) -> dict}
 
 \begin{params}
 \item \pkg{target} (\textit{str}) --- target species for the sensitivity
@@ -647,6 +664,12 @@ Formation-rate profile of a single species (all reactions combined).
   (\textit{float}) --- same meaning as in ROPA.
 \item \pkg{number\_of\_reactions} (\textit{int}) --- number of reactions to
   keep.
+\item \pkg{heterogeneous\_sensitivity} (\textit{bool}) --- run the analysis on
+  the phase-2 reaction set (surface, liquid or solid, whichever kinetics is
+  loaded) instead of the gas one; names are resolved against that phase. For
+  liquid and solid the coefficients are $\partial(m_i/m_0)/\partial$parameter
+  of the target (see \pkg{getMassProfile}), and the parameters are the
+  reactions of \pkg{kinetics.liquid.xml}/\pkg{kinetics.solid.xml}.
 \end{params}
 \returns \pkg{dict} with \pkg{"coefficients"}, \pkg{"reaction\_names"},
 \pkg{"reaction\_indices"} (same shape as ROPA's result).
@@ -657,23 +680,15 @@ Formation-rate profile of a single species (all reactions combined).
 \caption{Global sensitivity of NO, plotted with \texttt{plot\_bars}.}
 \end{figure}
 
-\pymethod{SensitivityAnalysis\_Surface(target, sensitivity\_type="global", \\ ordering\_type="peak-values", normalization\_type="max-value", local\_value=0, \\ lower\_value=0, upper\_value=0, number\_of\_reactions=10, \\ heterogeneous\_sensitivity=False) -> dict}
+\textit{Note:} the former \pkg{SensitivityAnalysis\_Surface} was merged into
+\pkg{SensitivityAnalysis} and no longer exists; pass
+\pkg{heterogeneous\_sensitivity=True} instead.
 
-Same as \pkg{SensitivityAnalysis}, for coupled gas+surface mechanisms.
-
-\begin{params}
-\item \pkg{heterogeneous\_sensitivity} (\textit{bool}) --- run the analysis
-  on the surface reaction set (\pkg{True}) or the gas set (\pkg{False}).
-\item (remaining parameters as in \pkg{SensitivityAnalysis}.)
-\end{params}
-\returns same \pkg{dict} shape, names resolved against the selected phase.
-
-\pymethod{SensitivityCoefficients(target, normalization\_type, reaction\_name=None, reaction\_index=None) -> list}
+\pymethod{SensitivityCoefficients(target, normalization\_type, reaction\_name=None, reaction\_index=None, heterogeneous\_sensitivity=False) -> list}
 
 \vspace{-1mm}
 \textit{Note: kept for backward compatibility; largely superseded by
-\pkg{SensitivityAnalysis} and not updated for heterogeneous mechanisms ---
-prefer \pkg{SensitivityAnalysis} for new code.}
+\pkg{SensitivityAnalysis} --- prefer it for new code.}
 % LG I am not sure whether this is actually just old code.
 
 \begin{params}
@@ -682,13 +697,15 @@ prefer \pkg{SensitivityAnalysis} for new code.}
 \item \pkg{reaction\_name} (\textit{str}, optional) --- resolved to
   \pkg{reaction\_index} if given.
 \item \pkg{reaction\_index} (\textit{int}, optional).
+\item \pkg{heterogeneous\_sensitivity} (\textit{bool}) --- use the phase-2
+  reactions (name lookup included), as in \pkg{SensitivityAnalysis}.
 \end{params}
 \returns \textit{list[float]}, sensitivity-coefficient profile for the
 selected reaction.
 
 \chapter{Elementary Flux Analysis}
 
-\pymethod{FluxAnalysis(species, element, flux\_analysis\_type, thickness, thickness\_log\_scale, label\_type, depth=2, width=5, threshold=0, local\_value=0.01) -> graphviz.Digraph}
+\pymethod{FluxAnalysis(species, element, flux\_analysis\_type, thickness, thickness\_log\_scale, label\_type, depth=2, width=5, threshold=0, local\_value=0.01, heterogeneous\_reactions=False, net\_flux=False) -> graphviz.Digraph}
 
 Builds a species-to-species element-flux diagram (a directed graph) rooted
 at \pkg{species}, walked breadth-first.
@@ -713,6 +730,25 @@ at \pkg{species}, walked breadth-first.
   fraction of a node's flux) to keep.
 \item \pkg{local\_value} (\textit{float}) --- abscissa at which the flux is
   evaluated.
+\item \pkg{heterogeneous\_reactions} (\textit{bool}) --- analyse the
+  \emph{surface} reactions instead of the gas ones (requires
+  \pkg{kinetics.surface.xml}). Consistently with the surface ROPA only surface
+  reactions are considered; species are numbered gas $\to$ site $\to$ bulk and
+  a gas species only shows its flux to/from the surface. Node names come from
+  \pkg{pp.kmhet}. Use \pkg{threshold}\,$>0$: with \pkg{threshold=0} the graph
+  comes out empty. This needs the \pkg{FluxAnalysisMap\_Surface} header of
+  OpenSMOKE++, not yet committed upstream (see
+  \pkg{examples/surfacereactions/FluxAnalysis\_Surface.py}).
+\item \pkg{net\_flux} (\textit{bool}) --- draw one arrow per pair of species,
+  carrying the \emph{net} flux $F(a\to b)-F(b\to a)$. The two directions come
+  from different reactions, so the raw OpenSMOKE++ graph can show both $a\to b$
+  and $b\to a$, each with a percentage of a different node's total. With
+  \pkg{net\_flux=True} an edge whose net flux is not positive is dropped (the
+  net goes the other way, which is not a destruction/production of the seed),
+  and species no longer reachable from the seed are dropped with it. The
+  opposite flux is computed in full, not from the pruned graph. Percentages and
+  thicknesses are the net flux over the source node's \emph{gross} total, so a
+  node's edges no longer add up to 100\%. \pkg{False} reproduces the raw graph.
 \end{params}
 \returns \pkg{graphviz.Digraph}. Display it directly in a notebook
 (\pkg{IPython.display.display(G)}), or render to a file with
@@ -742,8 +778,12 @@ Available when the mechanism's \pkg{kinetics.xml} contains a
 \pkg{<SpeciesClasses>} block, partitioning species into named classes (e.g.\
 \pkg{C1}, \pkg{AROMATICS}, \pkg{SOOT-*}). All methods below raise a plain
 Python exception (not a segfault) if the mechanism has no such block.
+The \pkg{heterogeneous\_reactions} flag below reads the block of
+\pkg{kinetics.surface.xml} instead, completed by the gas classes of
+\pkg{kinetics.xml} (same name = same class; a phase with no classified species
+becomes one class, \pkg{GAS} or \pkg{BULK}).
 
-\pymethod{ElementalDistributionByClass(element, normalize=True) -> pandas.DataFrame}
+\pymethod{ElementalDistributionByClass(element, normalize=True, heterogeneous\_reactions=False) -> pandas.DataFrame}
 
 Distribution of an atomic element across the species classes, along the
 independent variable.
@@ -751,14 +791,21 @@ independent variable.
 \begin{params}
 \item \pkg{element} (\textit{str}) --- element symbol, as written in the
   mechanism (e.g.\ \pkg{"C"}, \pkg{"H"}, \pkg{"O"}).
-\item \pkg{normalize} (\textit{bool}) --- if \pkg{True}, every row sums to 1
-  (fraction of the element carried by each class at that point); if
+\item \pkg{normalize} (\textit{bool}) --- if \pkg{True}, every row sums to 1:
+  the fraction of the atoms of the element in \emph{all} species (classified
+  or not) carried by each class at that point. Species outside any class that
+  carry the element appear as an extra \pkg{UNCLASSIFIED} column. If
   \pkg{False}, values are moles of the element per unit mass of mixture
-  (conserved across all phases, not necessarily within a single phase, e.g.\
-  under surface deposition).
+  (conserved across all phases, not necessarily within a single phase).
+\item \pkg{heterogeneous\_reactions} (\textit{bool}) --- use the surface
+  mechanism (gas + site + bulk species). \textbf{Currently disabled}: it
+  raises \pkg{NotImplementedError}, because the bulk masses in
+  \pkg{Output.xml} are totals [kg] and the file carries neither volume nor
+  area to put them on the same basis as the gas and site species. Gas is
+  unaffected.
 \end{params}
 \returns \pkg{DataFrame} indexed by the independent variable, one column per
-class.
+class (plus \pkg{UNCLASSIFIED} when needed).
 
 \begin{figure}[h]
 \centering
@@ -766,7 +813,7 @@ class.
 \caption{Carbon distribution across species classes over time, plotted with \texttt{plot\_class\_distribution} for a $CH_4$ pyrolysis case.}
 \end{figure}
 
-\pymethod{ElementMolesBySpecies(element) -> pandas.DataFrame}
+\pymethod{ElementMolesBySpecies(element, heterogeneous\_reactions=False) -> pandas.DataFrame}
 
 Per-species (not per-class) view of the same underlying computation ---
 every species in the mechanism, classified or not. Does \emph{not} require
@@ -774,11 +821,13 @@ a \pkg{<SpeciesClasses>} block.
 
 \begin{params}
 \item \pkg{element} (\textit{str}) --- element symbol.
+\item \pkg{heterogeneous\_reactions} (\textit{bool}) --- surface species;
+  disabled for the same reason as in \pkg{ElementalDistributionByClass}.
 \end{params}
 \returns \pkg{DataFrame} indexed by the independent variable, one column per
 species: moles of the element per unit mass of mixture.
 
-\pymethod{FluxAnalysisByClass(element, flux\_analysis\_type, class\_name=None, \\ species\_name=None, flux\_per\_class=True, thickness="relative", \\ thickness\_log\_scale=True, label\_type="relative", depth=2, width=3, \\ threshold=0.02, local\_value=0.01, carbon\_weighted=True, auto\_prune\_diagonal=True) -> dict}
+\pymethod{FluxAnalysisByClass(element, flux\_analysis\_type, class\_name=None, \\ species\_name=None, flux\_per\_class=True, thickness="relative", \\ thickness\_log\_scale=True, label\_type="relative", depth=2, width=3, \\ threshold=0.02, local\_value=0.01, carbon\_weighted=True, auto\_prune\_diagonal=True, \\ heterogeneous\_reactions=False, net\_flux=False) -> dict}
 
 Element flux between species \emph{classes} at a point of the independent
 variable. The full directed class$\to$class flux matrix is always computed
@@ -811,6 +860,16 @@ from a seed class.
   typically far larger than any cross-class term and would otherwise
   dominate a heatmap); the graph never draws self-loops either way. Pass
   \pkg{False} to inspect intra-class activity numerically.
+\item \pkg{net\_flux} (\textit{bool}) --- graph only: one arrow per pair of
+  classes carrying $\text{flux}(a\to b)-\text{flux}(b\to a)$ (dropped if not
+  positive), as in \pkg{FluxAnalysis}; percentages are relative to the node's
+  total \emph{net} flux. The returned \pkg{"matrix"} always stays the gross
+  directed matrix.
+\item \pkg{heterogeneous\_reactions} (\textit{bool}) --- class fluxes from the
+  surface reactions instead of the gas ones, between gas, site and bulk
+  species; \pkg{species\_name} may then be any gas, site or bulk species. This
+  one is rate-based and is \emph{not} affected by the disabled surface
+  elemental distribution.
 \end{params}
 \returns \pkg{dict} with keys \pkg{"matrix"} (\pkg{DataFrame}, rows = source
 class, columns = target class, full directed flux) and \pkg{"graph"}
@@ -890,6 +949,28 @@ definition OpenSMOKE itself uses ($V_{\text{soot}}/V_{\text{tot}}$).
 \returns \pkg{(x, fv)} as \pkg{numpy.ndarray} pairs, or a \pkg{DataFrame}.
 \pkg{fv} is \pkg{0} (not \pkg{NaN}) at points with no soot mass. Raises
 \pkg{ValueError} if the mechanism has no \pkg{<SootProperties>} block.
+
+\pymethod{getFvProfileByClass(as\_dataframe=False, min\_section=5)}
+
+Soot volume fraction split by soot \emph{species class} (e.g.\
+\pkg{SOOT-LIQUID-LIKE-PARTICLES}, \pkg{SOOT-PRIMARY-PARTICLES},
+\pkg{SOOT-AGGREGATES-I}). Needs both a \pkg{<SootProperties>} and a
+\pkg{<SpeciesClasses>} block. Each class gets $\sum_b \rho\,\omega_b/\rho_{\text{soot},b}$
+over its own BINs, so classes that partition the soot BINs add up to
+\pkg{getFvSootProfile}. Only classes with at least one BIN with
+\pkg{Bin\_section} $\geq$ \pkg{min\_section} are returned (gas classes are left
+out).
+
+\begin{params}
+\item \pkg{as\_dataframe} (\textit{bool}) --- return a \pkg{DataFrame} instead
+  of the tuple.
+\item \pkg{min\_section} (\textit{int}) --- as in \pkg{getFvSootProfile}.
+\end{params}
+\returns \pkg{(x, fv, class\_names)}: \pkg{x} the independent variable,
+\pkg{fv} of shape (classes, points); or a \pkg{DataFrame} whose first column
+is the independent variable (named as in the Output) followed by one column per
+class. Raises \pkg{ValueError} without a \pkg{<SootProperties>} or
+\pkg{<SpeciesClasses>} block, or if no class contains soot BINs.
 
 \pymethod{getSSASootProfile(as\_dataframe=False, min\_section=5) -> (numpy.ndarray, numpy.ndarray)}
 
@@ -1510,7 +1591,7 @@ pySMOKEdev/
     CMakeLists.txt
     source/                # header-only C++ implementation, by subject:
       core/                #   kinetics/output parsing, kinetic map readers
-      ropa/                #   ROPA, ROPA_Surface, flux map
+      ropa/                #   ROPA, ROPA_Surface/ROPA_Condensed, flux map
       sensitivity/          #   sensitivity coefficient readers
       classes/              #   ReactionClasses, SpeciesClasses, Soot
     testfiles/              # standalone C++ drivers (debug/dev only)
@@ -1528,6 +1609,7 @@ pySMOKEdev/
   examples/
     python/                 # standalone example scripts
     surfacereactions/         # gas+surface example scripts
+    liquid/, solid/           # liquid / solid phase-2 example scripts
     notebooks/                # Jupyter notebook equivalents
     data/                     # fixture kinetics + Output folders used by all examples
   doc/                       # INSTALL.md, RELEASE.md
@@ -1594,8 +1676,9 @@ Source subfolders under \pkg{cxx\_wrapper/source/}:
   is handed), \pkg{KineticMapReaderBase} + per-phase readers
   (\pkg{\_Gas}/\pkg{\_Liquid}/\pkg{\_Solid}/\pkg{\_Surface}), \pkg{OutputReader},
   \pkg{Utilities}.
-\item[\texttt{ropa/}] \pkg{ROPA} (its surface/liquid method bodies live in
-  \pkg{ROPA\_Surface.hpp}/\pkg{ROPA\_Liquid.hpp}, included from \pkg{ROPA.h}
+\item[\texttt{ropa/}] \pkg{ROPA} (its surface and condensed-phase (liquid)
+  method bodies live in
+  \pkg{ROPA\_Surface.hpp}/\pkg{ROPA\_Condensed.hpp}, included from \pkg{ROPA.h}
   but with no class of their own --- just impl files kept separate so
   \pkg{ROPA.hpp} stays a readable size), and \pkg{PostProcessorFluxMap} (the
   element-flux-analysis engine).
@@ -1775,7 +1858,8 @@ ever matters in practice: thread the reaction index through
 \pkg{Sensitivities\_Database\_Surface} no longer exist as separate classes
 --- gas/surface ROPA is now one \pkg{ROPA} class selected by a
 \pkg{heterogeneous\_reactions} bool, and gas/surface sensitivity is one
-\pkg{SensitivityCalculator} class selected by \pkg{Prepare(Phase2Kind)}. Kept
+\pkg{SensitivityCalculator} class selected by a phase name passed to
+\pkg{prepare()}. Kept
 here because the bug that motivated the pre-merge classes' \emph{plain}
 (\pkg{public}), deliberately \emph{not} \pkg{virtual}, inheritance is a
 general pybind11 trap worth remembering if inheritance is reintroduced
@@ -1798,6 +1882,48 @@ seen far fewer real mechanisms exercised against it than ROPA/Sensitivity/
 reaction-classes. Treat unexpected output here with somewhat more suspicion
 than the older, more thoroughly exercised analyses, and prefer adding a
 fixture + example over silently working around anything that looks off.
+
+\section{Liquid and solid phase-2 kinetics}
+
+Verified on real runs (fixtures \pkg{examples/data/Liquid\_Droplet/}, a
+MicrogravityDroplet TGA, and \pkg{examples/data/Solid\_BioSMOKE/}, a BioSMOKE
+TGA). Points worth knowing:
+\begin{itemize}
+\item The \pkg{Output.xml} layout is \emph{never guessed}. With kinetics it
+  follows from which \pkg{kinetics.\{surface,liquid,solid\}.xml} is present;
+  without, from the \pkg{heterogeneous\_phase} constructor argument. The
+  \texttt{<Type>} tag is unusable (liquid droplet and solid BioSMOKE both write
+  \pkg{ThermogravimetricAnalysis}, and some surface runs say
+  \pkg{HomogeneousReactor}); a layout/file mismatch only produces a clear
+  error.
+\item Liquid outputs hold \texttt{<mass-fractions>} plus a trailing
+  \texttt{<mass>} (gas columns are 0, liquid columns are liquid mass
+  fractions); solid outputs hold only \texttt{<mass>}, whose columns are
+  $m_i/m_0$, \emph{not} fractions. \pkg{getMassProfile} is the common
+  $m_i/m_0$ view.
+\item Solid has no reaction-names file: names are rebuilt from the
+  stoichiometry. Solid ROPA does not exist (no OpenSMOKE++ primitive).
+\item Condensed concentrations mirror the solvers: $c=\rho w/MW$ for condensed
+  species, $P/RT\cdot x$ for gas. Formation rates were checked against finite
+  differences of the mass profiles ($\lesssim 1\%$).
+\item The droplet solver never initialises \texttt{<points>} in
+  \pkg{Sensitivities.xml}; the length of the Output profile is used instead.
+\item OpenSMOKE++ workaround: \pkg{KineticsMap\_\{Liquid,Solid\}\_CHEMKIN::
+  GiveMeReactionRates(double*)} aliases its internal buffer without copying;
+  the \pkg{const vector\&} overload is used instead.
+\end{itemize}
+
+\section{Surface species classes: elemental distribution disabled}
+
+\pkg{ElementalDistributionByClass}/\pkg{ElementMolesBySpecies} with
+\pkg{heterogeneous\_reactions=True} raise \pkg{NotImplementedError}: gas
+($\rho\omega/MW$) and site ($Z\Gamma A/V$) terms are intensive, but the bulk
+term is \pkg{massBulk/MW} with \pkg{massBulk} a total in kg, and
+\pkg{Output.xml} has no volume/area to convert it. The C++ branch is left
+untouched (its bulk term is still the unconverted one); remove the guard
+(\pkg{\_require\_no\_surface\_elements}) once the bulk basis is settled. The
+surface path was only checked on a synthetic \pkg{Output.xml}, never on a real
+run. \pkg{FluxAnalysisByClass} on surface is rate-based and unaffected.
 
 \section{\texttt{np.trapz} / \texttt{np.trapezoid}}
 
@@ -1862,7 +1988,7 @@ is correctly shared \\(\pkg{SensitivityDataReader.hpp}/\pkg{SensitivityCalculato
 call the free function directly). \\\pkg{MergePositiveAndNegativeBars} used to
 also exist as a byte-identical private member on \pkg{ROPA} --- copy-pasted,
 not shared --- with the free function in \pkg{Utilities.h} entirely unused.
-\pkg{ROPA} (including its \pkg{ROPA\_Surface.hpp}/\pkg{ROPA\_Liquid.hpp} impl
+\pkg{ROPA} (including its \pkg{ROPA\_Surface.hpp}/\pkg{ROPA\_Condensed.hpp} impl
 files) now \pkg{\#include "core/Utilities.h"} and call the one free function
 directly; the private member was deleted. If you find a "helper" that looks
 like it duplicates something in \pkg{Utilities.h}, grep for the other
@@ -1886,8 +2012,14 @@ attach wheels to a GitHub Release.
 \chapter{Example scripts reference}
 \label{app:examples}
 
-Full source of every script under \pkg{examples/python/} and
-\pkg{examples/surfacereactions/}, for copy-paste reference. Each has a
+Full source of the scripts under \pkg{examples/python/} and
+\pkg{examples/surfacereactions/}, for copy-paste reference. The liquid and solid
+scripts (\pkg{examples/liquid/}: \pkg{ROPA\_Liquid.py},
+\pkg{Rates\_and\_Profiles\_Liquid.py}, \pkg{Sensitivity\_Liquid.py};
+\pkg{examples/solid/}: \pkg{Rates\_and\_Profiles\_Solid.py},
+\pkg{Sensitivity\_Solid.py}) and \pkg{surfacereactions/FluxAnalysis\_Surface.py}
+are not reproduced here; they use the same calls with
+\pkg{heterogeneous\_reactions=True}/\pkg{heterogeneous\_sensitivity=True}. Each has a
 directly corresponding notebook under \pkg{examples/notebooks/} (same
 analysis, cell-split, with inline plots); the notebooks are not reproduced
 here since they carry the same code as below, split across cells with
@@ -1981,6 +2113,10 @@ resultsFolder = os.path.join("..", "data", "ROPA", "Output")
 
 pp = PostProcessor(kineticFolder, resultsFolder)
 
+# net_flux=False (default): the raw OpenSMOKE++ graph, which can show both a->b and b->a.
+# net_flux=True: one arrow per pair of species, with the net flux F(a->b) - F(b->a).
+net_flux = False
+
 G = pp.FluxAnalysis(species = "H2", 
                     element = "H", 
                     flux_analysis_type = "destruction", 
@@ -1990,7 +2126,8 @@ G = pp.FluxAnalysis(species = "H2",
                     depth = 1, 
                     width = 3, 
                     threshold = 0.01, 
-                    local_value = 0.001)
+                    local_value = 0.001,
+                    net_flux = net_flux)
 
 display(G)
 \end{lstlisting}
@@ -2041,6 +2178,7 @@ res = pp.FluxAnalysisByClass(
     threshold=1.0,
     local_value=0.5,
     carbon_weighted=True,
+    net_flux=False,   # True: the graph draws one arrow per pair of classes, with the net flux
 )
 
 print(res["matrix"])
@@ -2134,8 +2272,9 @@ plt.show()
 \end{lstlisting}
 
 \subsection{\texttt{SootFv.py}}
-Soot volume fraction along the abscissa (Chapter 9, Soot Post-Processing ---
-\texttt{getFvSootProfile}).
+Soot volume fraction along the abscissa, total and split by soot species class
+(Chapter 9, Soot Post-Processing --- \texttt{getFvSootProfile},
+\texttt{getFvProfileByClass}).
 \begin{lstlisting}[language=Python]
 import os
 
@@ -2162,6 +2301,24 @@ ax.set_ylabel(r"$f_v$ [-]")
 ax.set_yscale("log")
 ax.set_title("Soot volume fraction")
 fig.tight_layout()
+
+# ---------------------------------------------------------------------------
+# The same fv split by soot species class (needs <SpeciesClasses> in kinetics.xml):
+# one column per class, which add up to the total above.
+# ---------------------------------------------------------------------------
+df = pp.getFvProfileByClass(as_dataframe=True, min_section=5)
+x_name = df.columns[0]          # independent variable, named as in the Output
+
+fig2, ax2 = plt.subplots(figsize=(7.2, 5.0))
+for class_name in df.columns[1:]:
+    ax2.plot(df[x_name], df[class_name], label=class_name)
+ax2.plot(x, fv, "k--", label="total")
+ax2.set_xlabel(x_name)
+ax2.set_ylabel(r"$f_v$ [-]")
+ax2.set_yscale("log")
+ax2.set_title("Soot volume fraction by class")
+ax2.legend()
+fig2.tight_layout()
 plt.show()
 \end{lstlisting}
 
@@ -2466,7 +2623,8 @@ plt.show()
 
 \subsection{\texttt{SensitivitySurface.py}}
 Sensitivity analysis on the surface phase of a coupled mechanism (Chapter 6,
-Sensitivity Analysis -- \texttt{SensitivityAnalysis\_Surface}).
+Sensitivity Analysis -- \texttt{SensitivityAnalysis} with
+\texttt{heterogeneous\_sensitivity=True}).
 \begin{lstlisting}[language=Python]
 import os
 import sys
@@ -2482,7 +2640,7 @@ pp = PostProcessor(kineticFolder, resultsFolder)
 
 target_species = "CH4"
 
-# global_sensitivity = pp.SensitivityAnalysis_Surface(target=target_species,
+# global_sensitivity = pp.SensitivityAnalysis(target=target_species,
 #                                             sensitivity_type='global',
 #                                             number_of_reactions=10,
 #                                             ordering_type='peak-values',
@@ -2494,7 +2652,7 @@ target_species = "CH4"
 # fig_1.set_size_inches(10, 6)
 # fig_1.tight_layout()
 
-global_sensitivity = pp.SensitivityAnalysis_Surface(target=target_species,
+global_sensitivity = pp.SensitivityAnalysis(target=target_species,
                                             sensitivity_type='global',
                                             number_of_reactions=20,
                                             ordering_type='peak-values',
@@ -2617,6 +2775,11 @@ notebook, cell-split with Markdown commentary and inline-rendered plots
 \pkg{ROPA\_Surface.ipynb} & \pkg{ROPA\_species.py} \\
 \pkg{Sensitivity\_Surface.ipynb} & \pkg{SensitivitySurface.py} \\
 \pkg{Deposition.ipynb} & \pkg{DepositionROPA.py} \\
+\pkg{ROPA\_Liquid.ipynb} & \pkg{liquid/ROPA\_Liquid.py} \\
+\pkg{Sensitivity\_Liquid.ipynb} & \pkg{liquid/Sensitivity\_Liquid.py} \\
+\pkg{Rates\_Profiles\_Liquid.ipynb} & \pkg{liquid/Rates\_and\_Profiles\_Liquid.py} \\
+\pkg{Sensitivity\_Solid.ipynb} & \pkg{solid/Sensitivity\_Solid.py} \\
+\pkg{Rates\_Profiles\_Solid.ipynb} & \pkg{solid/Rates\_and\_Profiles\_Solid.py} \\
 \bottomrule
 \end{longtable}
 \end{center}
