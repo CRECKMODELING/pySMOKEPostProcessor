@@ -411,6 +411,7 @@ class PostProcessor:
         min_section: int = 1,
         correlation_name: str = "Kelesidis",
         merge_tol: float = 0.20,
+        n_sections: int = 0,
     ):
         """Soot particle size distribution.
         Pre-requisite: the mechanism has to be compiled with SootProperties enabled.
@@ -424,16 +425,14 @@ class PostProcessor:
                 "primary" -> the primary-particle size distribution (PPSD):
                     every BIN (single particles AND aggregates) contributes 
                     the primary particles it is made of, classified by that 
-                    BIN's OWN dpp
+                    BIN's own dpp.
                     Only diameter_type="dpp" is valid with this.
-            diameter_type: "dmob" mobility diameter dm = f(Dpp, numPP) - see
-                correlation_name, "dpp" primary-particle diameter, "dcol"
-                collision diameter, "dva" volume-equivalent sphere diameter.
+            diameter_type: "dmob" mobility diameter dm = f(Dpp, numPP), 
+                            "dpp" primary-particle diameter, 
+                            "dcol" collision diameter, 
+                            "dva" volume-equivalent sphere diameter.
             min_section: only BINs with Bin_section >= min_section are kept.
-                Defaults to 1 here (unlike getSSASootProfile/getHtoCSootProfile/
-                getFvSootProfile's 5): a size distribution is meant to show the
-                full population down to the smallest sections, not just the
-                bulk soot-only ones.
+                Defaults to 1 here (OpenSMOKEpp standard).
             correlation_name: only used when diameter_type="dmob" - 
                 Literature correlation used to describe the mobility diameter:
                 "Kelesidis" -> dm = Dpp*numPP**0.45 (Kelesidis et al. 2017,
@@ -443,8 +442,17 @@ class PostProcessor:
                 "Rissler"   -> dm = 0.794*Dpp*numPP**0.51 (Rissler et al. 2013,
                     Aerosol Sci. Technol., 10.1080/02786826.2013.791381).
             merge_tol: relative tolerance used to merge near-equal diameters
-                into fixed sections (representative = geometric mean) before
-                dN/dlog10(d) is formed.
+                into sections (representative = geometric mean) before
+                dN/dlog10(d) is formed. Only used with n_sections=0.
+            n_sections: how the diameters are grouped before dN/dlog10(d) is
+                        formed.
+                n_sections = 0, the old method is used, meaning a certain 
+                        threshold is chosen to decide the diameter merge.
+                n_sections < 0, the number of sections is automatically 
+                        chosen depending on the number of soot sections 
+                        (default: start from BIN1).
+                n_sections > 0, user-imposed number of sections. 
+                    
 
         Returns:
             A DataFrame (<d>[nm], <d>_min[nm], <d>_max[nm], N[#/m3], n_bins,
@@ -463,6 +471,30 @@ class PostProcessor:
             min_section=min_section,
             correlation_name=correlation_name,
             merge_tol=merge_tol,
+            n_sections=n_sections,
+        )
+
+    def SootPPSD(
+        self,
+        local_value: float,
+        min_section: int = 5,
+        merge_tol: float = 0.20,
+        n_sections: int = 0,
+    ):
+        """Soot primary-particle size distribution (PPSD).
+        Shortcut for ``SootPSD(local_value, particle_type="primary",
+        diameter_type="dpp", ...)``; 
+        N[#/m3] vs dpp[nm] is the quantity to plot.
+
+        
+        """
+        return self.SootPSD(
+            local_value,
+            particle_type="primary",
+            diameter_type="dpp",
+            min_section=min_section,
+            merge_tol=merge_tol,
+            n_sections=n_sections,
         )
 
     def RateOfProductionAnalysis(

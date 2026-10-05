@@ -18,7 +18,7 @@
 |                                                                         |
 | License                                                                 |
 |                                                                         |
-|   Copyright(C) 2016-2012  Alberto Cuoci                                 |
+|   Copyright(C) 2016-2026  Alberto Cuoci                                 |
 |   OpenSMOKE++ is free software: you can redistribute it and/or modify   |
 |   it under the terms of the GNU General Public License as published by  |
 |   the Free Software Foundation, either version 3 of the License, or     |
@@ -115,7 +115,7 @@ class Soot {
   //                   "primary" -> the primary-particle size distribution (PPSD):
   //                                every BIN (single particles AND aggregates)
   //                                contributes the primary particles it is made of.
-  //                                Only diameter_type = "dpp" is meaningful for 
+  //                                Only diameter_type = "dpp" is meaningful for
   //                                this population; anything else throws.
   //   both restricted to BINs with Bin_section >= min_section.
   //   By default, min_section = 1 for PSD, min_section = 5 for PPSD
@@ -141,17 +141,26 @@ class Soot {
   //            nm), N_per_m3, n_bins, Dlog10_x, dN_dlog10_x_per_m3
   //   meta:    the scalar gas state actually used - abscissa, T, P, rho, MW
   //
-  // Per-bin number density computed from ProfilesDatabase:
+  // Per-bin number density computed from the species' profiles:
   // N_i = omega_i * rho / Bin_mass_i  [#/m3] (particle_type == "all"), or that
   // times Bin_numpp_i (particle_type == "primary", see above).
-  // Near-equal diameters are merged into fixed sections
-  // (representative = geometric mean) before dN/dlog10(d) is formed. For
-  // particle_type == "primary" the physically meaningful quantity is N_per_m3
+  // N_i formula is equivalent to (rho / MWmix) * NA.
+  // Grouping is defined depending on n_sections.
+  // If n_sections = 0, the old PC method is used, meaning a certain threshold
+  //          has to be chosen to decide the diameter merge.
+  // If n_sections < 0, the number of sections is automatically chosen depending on
+  //          the number of actual soot-BIN sections (default: start from BIN5).
+  // If n_sections > 0, the user-imposed number of sections is respected. 
+  //
+  // If n_sections != 0, section spacing is constant within a logspace.
+  //
+  // For particle_type == "primary" the physically meaningful quantity is N_per_m3
   // itself (a primary-particle count).
   std::pair<std::map<std::string, std::vector<double>>, std::map<std::string, double>>
   ParticleSizeDistribution(double local_value, const std::string& particle_type,
                            const std::string& diameter_type, int min_section,
-                           const std::string& correlation_name, double merge_tol) const;
+                           const std::string& correlation_name, double merge_tol,
+                           int n_sections) const;
 
   // --- soot specific surface area (SSA) --------------------------------------
   // Per BIN: SSA_i = pi * Dpp_i^2 * numPP_i / Bin_mass_i  [m2/kg]
@@ -159,11 +168,11 @@ class Soot {
   // particles with numPP = 0 count as 1.
   std::vector<double> SpecificSurfaceArea(int min_section) const;
 
-  // --- Soot volume fraction [-] of a subset of BINs ---------------------------------------
+  // --- Soot volume fraction [-] of a subset of BINs - used for SPECIESCLASSES
   // fv = sum_b rho_gas * omega_b / rho_soot_b over the BINs b whose species index is in
   // `species` (e.g. the members of a species class) and with Bin_section >= min_section.
-  // Same quantity as the total getFvSootProfile, restricted to the subset, 
-  // so subsets partitioning the soot BINs sum to it. Returns columns abscissa, fv.
+  // Summing up all Soot-SPECIESCLASSES adds up to the total fv.
+  // Returns columns abscissa, fv_i.
   std::map<std::string, std::vector<double>> VolumeFractionOfSpecies(
       const std::vector<unsigned int>& species, int min_section) const;
 
@@ -185,7 +194,8 @@ class Soot {
   std::pair<std::map<std::string, std::vector<double>>, std::map<std::string, double>>
   BuildDistribution(const std::vector<unsigned int>& bins,
                     const std::vector<double>& coord, unsigned int point,
-                    double merge_tol, const std::vector<double>& weight = {}) const;
+                    double merge_tol, int n_sections,
+                    const std::vector<double>& weight = {}) const;
 };
 
 #include "Soot.hpp"

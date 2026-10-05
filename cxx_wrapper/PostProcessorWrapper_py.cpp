@@ -329,7 +329,7 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::arg("particle_type") = "all", py::arg("diameter_type") = "dmob",
            py::arg("min_section") = 1,
            py::arg("correlation_name") = "Kelesidis", py::arg("merge_tol") = 0.20,
-           py::call_guard<py::gil_scoped_release>())
+           py::arg("n_sections") = 0, py::call_guard<py::gil_scoped_release>())
       .def("volumeFractionOfSpecies", &Soot::VolumeFractionOfSpecies, py::arg("species"),
            py::arg("min_section") = 5, py::call_guard<py::gil_scoped_release>())
       .def("averagedProfile", &Soot::AveragedProfile, py::arg("property"),

@@ -11,7 +11,7 @@ pp = PostProcessor(kineticFolder, resultsFolder)
 
 local_value = 0.35  # cm - near peak soot
 
-ppsd = pp.SootPSD(local_value=local_value, particle_type="primary", diameter_type="dpp")
+ppsd = pp.SootPPSD(local_value=local_value)
 print(f"PPSD @ abscissa = {ppsd.attrs['abscissa']:.4g} "
       f"(T = {ppsd.attrs['T[K]']:.0f} K): {len(ppsd):2d} dpp classes, "
       f"dpp[nm] {ppsd['dpp[nm]'].min():.3g}-{ppsd['dpp[nm]'].max():.4g} nm, "

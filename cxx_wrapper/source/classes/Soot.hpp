@@ -83,6 +83,7 @@ std::vector<double> Soot::BinMassFractionToMolarConcentration(
 }
 
 // Specific surface area of every BIN [m2/kg]: pi * Dpp^2 * numPP / Bin_mass.
+// Underlying hp is point-contact between particles in aggregates.
 // Only BINs with Bin_section >= min_section are soot, the rest stay NaN; among
 // those, numPP <= 0 (nascent/liquid-like BINs) counts as numPP = 1.
 std::vector<double> Soot::SpecificSurfaceArea(const int min_section) const {
@@ -107,7 +108,8 @@ std::vector<double> Soot::SpecificSurfaceArea(const int min_section) const {
 std::pair<std::map<std::string, std::vector<double>>, std::map<std::string, double>>
 Soot::BuildDistribution(const std::vector<unsigned int>& bins,
                         const std::vector<double>& coord, const unsigned int point,
-                        const double merge_tol, const std::vector<double>& weight) const {
+                        const double merge_tol, const int n_sections,
+                        const std::vector<double>& weight) const {
   const double T = data_->additional[data_->index_T][point];
   const double P = data_->additional[data_->index_P][point];
   const double MWmix = data_->additional[data_->index_MW][point];
@@ -130,57 +132,106 @@ Soot::BuildDistribution(const std::vector<unsigned int>& bins,
     }
   }
 
-  std::vector<unsigned int> order(n);
-  for (unsigned int i = 0; i < n; i++) order[i] = i;
-  std::sort(order.begin(), order.end(),
-            [&](unsigned int a, unsigned int b) { return d[a] < d[b]; });
-
-  // Greedy fixed sections: keep growing the current section while
-  // d / section_min <= 1 + merge_tol; representative diameter is the geometric
-  // mean, so it does not move with the current concentrations.
   std::vector<double> col_d, col_dmin, col_dmax, col_N, col_nbins;
-  double section_min = 0.0, log_sum = 0.0, dmin = 0.0, dmax = 0.0, Nsum = 0.0;
-  unsigned int count = 0;
-  const auto flush = [&]() {
-    if (count == 0) return;
-    col_d.push_back(std::pow(10.0, log_sum / count));
-    col_dmin.push_back(dmin);
-    col_dmax.push_back(dmax);
-    col_N.push_back(Nsum);
-    col_nbins.push_back(static_cast<double>(count));
-  };
-  for (unsigned int oi = 0; oi < n; oi++) {
-    const unsigned int i = order[oi];
-    if (count > 0 && d[i] / section_min > 1.0 + merge_tol) {
-      flush();
-      count = 0;
-      log_sum = 0.0;
-      Nsum = 0.0;
-    }
-    if (count == 0) {
-      section_min = d[i];
-      dmin = d[i];
-      dmax = d[i];
-    }
-    dmin = std::min(dmin, d[i]);
-    dmax = std::max(dmax, d[i]);
-    log_sum += std::log10(d[i]);
-    Nsum += N[i];
-    count++;
-  }
-  flush();
 
-  // Centred log spacing on the sorted representative coordinates: one-sided at
-  // the ends, centred inside.
+  std::vector<double> dlog_fixed;
+  if (n_sections > 0 && n > 0) { // Fixed sections case
+  // Optional log grid (n_sections > 0): [lo, hi] is cut in n_sections cells
+  // with logscale-equal width w; a BIN goes to the cell holding its log10(d). 
+  // dlog = w for every cell, the representative is the cell's geometric centre, 
+  // empty cells are skipped.
+    double lo = std::numeric_limits<double>::max(), hi = 0.0;
+    for (unsigned int k = 0; k < n; k++) {
+      lo = std::min(lo, d[k]);  // Low limit for the section
+      hi = std::max(hi, d[k]);  // High limit for the section
+    }
+    const double llo = std::log10(lo);
+    double w = 0.0;
+    if (hi > lo) w = (std::log10(hi) - llo) / n_sections;
+    std::vector<double> cell_N(n_sections, 0.0), cell_min(n_sections, 0.0),
+        cell_max(n_sections, 0.0);
+    std::vector<unsigned int> cell_count(n_sections, 0);
+    for (unsigned int k = 0; k < n; k++) {
+      int c = 0;
+      if (w > 0.0) c = static_cast<int>((std::log10(d[k]) - llo) / w);
+      if (c < 0) c = 0;
+      if (c >= n_sections) c = n_sections - 1;
+      if (cell_count[c] == 0) {
+        cell_min[c] = d[k];
+        cell_max[c] = d[k];
+      }
+      cell_min[c] = std::min(cell_min[c], d[k]);
+      cell_max[c] = std::max(cell_max[c], d[k]);
+      cell_N[c] += N[k];
+      cell_count[c]++;
+    }
+    for (int c = 0; c < n_sections; c++) {
+      if (cell_count[c] == 0) continue;
+      // All these variables are updated
+      col_d.push_back(std::pow(10.0, llo + (c + 0.5) * w));
+      col_dmin.push_back(cell_min[c]);
+      col_dmax.push_back(cell_max[c]);
+      col_N.push_back(cell_N[c]);
+      col_nbins.push_back(static_cast<double>(cell_count[c]));
+      dlog_fixed.push_back(w);
+    }
+  } else { // Merge-tol case
+    std::vector<unsigned int> order(n);
+    for (unsigned int i = 0; i < n; i++) order[i] = i;
+    std::sort(order.begin(), order.end(),
+              [&](unsigned int a, unsigned int b) { return d[a] < d[b]; });
+
+    // Greedy sections: keep growing the current section while
+    // d / section_min <= 1 + merge_tol; representative diameter is the geometric
+    // mean, so it does not move with the current concentrations.
+    double section_min = 0.0, log_sum = 0.0, dmin = 0.0, dmax = 0.0, Nsum = 0.0;
+    unsigned int count = 0;
+    const auto flush = [&]() {
+      if (count == 0) return;
+      col_d.push_back(std::pow(10.0, log_sum / count));
+      col_dmin.push_back(dmin);
+      col_dmax.push_back(dmax);
+      col_N.push_back(Nsum);
+      col_nbins.push_back(static_cast<double>(count));
+    };
+    for (unsigned int oi = 0; oi < n; oi++) {
+      const unsigned int i = order[oi];
+      if (count > 0 && d[i] / section_min > 1.0 + merge_tol) {
+        flush();
+        count = 0;
+        log_sum = 0.0;
+        Nsum = 0.0;
+      }
+      if (count == 0) {
+        section_min = d[i];
+        dmin = d[i];
+        dmax = d[i];
+      }
+      dmin = std::min(dmin, d[i]);
+      dmax = std::max(dmax, d[i]);
+      log_sum += std::log10(d[i]);
+      Nsum += N[i];
+      count++;
+    }
+    flush();
+  }
+
+  // Log-grid: dlog is the constant cell width. 
+  // Centred log spacing on the sorted representative coordinates.
   const size_t m = col_d.size();
   const double nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<double> dlog(m, nan), dndlog(m, nan);
-  if (m >= 2) {
-    dlog[0] = std::log10(col_d[1]) - std::log10(col_d[0]);
-    dlog[m - 1] = std::log10(col_d[m - 1]) - std::log10(col_d[m - 2]);
+  if (!dlog_fixed.empty()) { // Sections
+    for (size_t i = 0; i < m; i++)
+      if (dlog_fixed[i] > 0.0) dlog[i] = dlog_fixed[i];
+  } else { // Merge-tol
+    if (m >= 2) {
+      dlog[0] = std::log10(col_d[1]) - std::log10(col_d[0]);
+      dlog[m - 1] = std::log10(col_d[m - 1]) - std::log10(col_d[m - 2]);
+    }
+    for (size_t i = 1; i + 1 < m; i++)
+      dlog[i] = 0.5 * (std::log10(col_d[i + 1]) - std::log10(col_d[i - 1]));
   }
-  for (size_t i = 1; i + 1 < m; i++)
-    dlog[i] = 0.5 * (std::log10(col_d[i + 1]) - std::log10(col_d[i - 1]));
   for (size_t i = 0; i < m; i++)
     if (std::fabs(dlog[i]) > 1e-12) dndlog[i] = col_N[i] / dlog[i];
 
@@ -206,7 +257,7 @@ std::pair<std::map<std::string, std::vector<double>>, std::map<std::string, doub
 Soot::ParticleSizeDistribution(const double local_value, const std::string& particle_type,
                                const std::string& diameter_type, const int min_section,
                                const std::string& correlation_name,
-                               const double merge_tol) const {
+                               const double merge_tol, const int n_sections) const {
   if (data_ == nullptr || !data_->gasKinetics()->soot_available_)
     throw std::invalid_argument("The mechanism has no <SootProperties> block");
   if (particle_type != "all" && particle_type != "primary")
@@ -228,10 +279,13 @@ Soot::ParticleSizeDistribution(const double local_value, const std::string& part
   const unsigned int point = AbscissaIndex(local_value);
   std::vector<unsigned int> bins;
   std::vector<double> size_m, weight;
+  int sec_min = std::numeric_limits<int>::max(), sec_max = 0;
   for (unsigned int b = 0; b < data_->gasKinetics()->soot_number_of_bins_; b++) {
     if (data_->gasKinetics()->soot_bin_section_[b] < min_section) continue;
 
     bins.push_back(b);
+    sec_min = std::min(sec_min, data_->gasKinetics()->soot_bin_section_[b]);
+    sec_max = std::max(sec_max, data_->gasKinetics()->soot_bin_section_[b]);
     if (diameter_type == "dpp") {
       size_m.push_back(data_->gasKinetics()->soot_bin_dpp_[b]);
     } else if (diameter_type == "dcol") {
@@ -263,7 +317,10 @@ Soot::ParticleSizeDistribution(const double local_value, const std::string& part
 
   std::vector<double> size_nm(size_m.size());
   for (size_t k = 0; k < size_m.size(); k++) size_nm[k] = size_m[k] * 1e9;
-  return BuildDistribution(bins, size_nm, point, merge_tol, weight);
+  // n_sections < 0: as many log cells as Bin_sections spanned by the selected BINs
+  int n_cells = n_sections;
+  if (n_cells < 0) n_cells = sec_max - sec_min + 1;
+  return BuildDistribution(bins, size_nm, point, merge_tol, n_cells, weight);
 }
 
 std::map<std::string, std::vector<double>> Soot::AveragedProfile(

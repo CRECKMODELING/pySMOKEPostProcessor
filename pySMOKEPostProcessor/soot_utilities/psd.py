@@ -31,7 +31,8 @@ _RAW_TO_PRETTY = {
 
 
 def compute_psd(pp, local_value, *, particle_type="all", diameter_type="dmob",
-                min_section=1, correlation_name="Kelesidis", merge_tol=0.20):
+                min_section=1, correlation_name="Kelesidis", merge_tol=0.20,
+                n_sections=0):
     """Soot particle size distribution at ``local_value``. Returns a DataFrame.    
     particle_type == "primary" toggles the PPSD calculation rather than PSD,
     requiring diameter_type = "dpp"
@@ -52,7 +53,7 @@ def compute_psd(pp, local_value, *, particle_type="all", diameter_type="dmob",
 
     cols, meta = pp.soot.psd(
         local_value, particle_type, diameter_type, min_section, correlation_name,
-        merge_tol,
+        merge_tol, n_sections,
     )
 
     symbol = _DIAMETER_SYMBOL[diameter_type]
@@ -66,6 +67,7 @@ def compute_psd(pp, local_value, *, particle_type="all", diameter_type="dmob",
             "diameter_type": diameter_type,
             "min_section": min_section,
             "correlation_name": correlation_name,
+            "n_sections": n_sections,
             "local_value": float(local_value),
             "abscissa": meta["abscissa"],
             "T[K]": meta["T"],
