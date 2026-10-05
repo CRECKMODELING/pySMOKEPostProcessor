@@ -40,14 +40,13 @@ namespace pySMOKEPostProcessor {
 // graph. OpenSMOKE only keeps each node's own top edges (its width/threshold pruning), 
 // so the opposite flux is asked again for the other node with the pruning switched off. 
 // Both directions carry the same n_a*n_b weighting, so subtracting them is consistent. 
-// The percentage stays relative to the node's own gross total, as in OpenSMOKE.
+// The percentage is relative to the node's own net total (sum of its net edges).
 template <class FluxMapBase>
 void PostProcessorFluxMapT<FluxMapBase>::NetFluxes() {
   if (this->list_of_analyzed_species_.empty()) return;
 
   std::map<unsigned int, std::map<unsigned int, double> >
       gross;                                   // node -> partner -> flux
-  std::map<unsigned int, double> gross_total;  // node -> sum over partners
   const int saved_width = this->max_width_;
   const double saved_threshold = this->min_percentage_threshold_;
   this->max_width_ = std::numeric_limits<int>::max();
@@ -64,12 +63,9 @@ void PostProcessorFluxMapT<FluxMapBase>::NetFluxes() {
     std::vector<double> normal_fluxes;
     std::vector<double> fluxes;
     this->AnalyzeNetFluxes(node, indices, normal_fluxes, fluxes);
-    double total = 0.;
     for (unsigned int k = 0; k < indices.size(); k++) {
       gross[node][indices[k]] = fluxes[k];
-      total += fluxes[k];
     }
-    gross_total[node] = total;
   }
 
   for (unsigned int a = 0; a < analyzed.size(); a++) {
@@ -122,9 +118,10 @@ void PostProcessorFluxMapT<FluxMapBase>::NetFluxes() {
     new_list.push_back(node);
     this->global_important_indices_[node] = kept_indices[node];
     this->global_important_fluxes_[node] = kept_fluxes[node];
+    double net_total = 0.;
+    for (unsigned int e = 0; e < kept_fluxes[node].size(); e++) net_total += kept_fluxes[node][e];
     for (unsigned int e = 0; e < kept_fluxes[node].size(); e++)
-      this->global_important_normal_fluxes_[node].push_back(kept_fluxes[node][e] /
-                                                            gross_total[node] * 100.);
+      this->global_important_normal_fluxes_[node].push_back(kept_fluxes[node][e] / net_total * 100.);
   }
   this->list_of_analyzed_species_ = new_list;
 }

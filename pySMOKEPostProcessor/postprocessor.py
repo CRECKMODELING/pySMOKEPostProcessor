@@ -709,7 +709,7 @@ class PostProcessor:
         net_flux: draw one arrow per pair of species, carrying the net flux
             F(a->b) - F(b->a) (dropped if not positive; species no longer reachable from
             `species` are dropped too). False gives the raw OpenSMOKE graph, which can
-            show both a->b and b->a. Labels stay relative to the source node's gross total.
+            show both a->b and b->a. Labels are relative to the source node's net total.
 
         heterogeneous_reactions: analyse the surface reactions instead of the gas ones.
             Consistently with the heterogeneous ROPA, only surface reactions
