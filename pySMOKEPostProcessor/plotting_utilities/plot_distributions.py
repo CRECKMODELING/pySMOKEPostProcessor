@@ -34,9 +34,10 @@ def plot_distribution(df, ax=None, label=None, **plot_kw):
     if df.attrs.get("particle_type") == "primary":
         y = df["N[#/m3]"].to_numpy(dtype=float)
         mask = np.isfinite(x) & np.isfinite(y) & (x > 0.0) & (y > 0.0)
-        plot_kw.setdefault("markerfmt", "o")
-        plot_kw.setdefault("basefmt", " ")
-        markerline, stemlines, _ = ax.stem(x[mask], y[mask], label=label, **plot_kw)
+        plot_kw.setdefault("marker", "o")
+        plot_kw.setdefault("markersize", 4)
+        plot_kw.setdefault("linewidth", 1.5)
+        ax.plot(x[mask], y[mask], label=label, **plot_kw)
         ax.set_yscale("log")
         ax.set_xlabel(xlabel)
         ax.set_ylabel(r"$N$ [m$^{-3}$]")
