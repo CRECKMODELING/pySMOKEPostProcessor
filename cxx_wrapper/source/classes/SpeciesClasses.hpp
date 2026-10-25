@@ -251,7 +251,12 @@ void SpeciesClass::ElementMolesBySpecies(const std::string element) {
         v = data_->omega[s][i] * data_->additional[data_->index_density][i] * n_over_mw /
             data_->additional[data_->index_area_over_volume][i];
       } else if (s < NG + NS) {
-        v = data_->Z[s - NG][i] * data_->additional[data_->index_surface_sites_concentration][i] *
+        // Species moles = Z*Gamma/occupancy (Z is the fraction of sites, a species may
+        // occupy more)
+        const unsigned int phase = thermo.vector_site_phases_belonging()[s - NG];
+        const double occupancy = thermo.vector_occupancies_site_species()[s - NG];
+        v = data_->Z[s - NG][i] *
+            data_->additional[data_->indices_of_site_densities[phase]][i] / occupancy *
             n_atoms;
       } else {
         v = data_->massBulk[s - NG - NS][i] * n_over_mw;

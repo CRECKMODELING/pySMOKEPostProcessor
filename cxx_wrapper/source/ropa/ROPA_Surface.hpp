@@ -117,9 +117,7 @@ void ROPA::RateOfProductionAnalysis_Surface(const unsigned int number_of_reactio
 
   // Evaluates the surface kinetics at one output point and fills the ROPA data.
   auto evaluate = [&](const unsigned int point, OpenSMOKE::ROPA_Data& ropa) {
-    const double Gamma =
-        data_->additional[data_->index_surface_sites_concentration][point];
-    // In OpenSMOKE this is a OpenSMOKEVectorDouble (more general for multiple surface  phases).
+    const std::vector<double> Gamma = data_->SiteDensities(point);
 
     for (unsigned int j = 0; j < NSG; j++) omega[j + 1] = data_->omega[j][point];
     for (unsigned int j = 0; j < NSS; j++) Z[j + 1] = data_->Z[j][point];
@@ -148,7 +146,8 @@ void ROPA::RateOfProductionAnalysis_Surface(const unsigned int number_of_reactio
 
     data_->kineticsMapSurfaceXML->KineticConstants();
     data_->kineticsMapSurfaceXML->ReactionRates(cGas.GetHandle(), Z.GetHandle(),
-                                                aBulk.GetHandle(), &Gamma);
+                                                aBulk.GetHandle(), Gamma.data(),
+                                                data_->AreaOverVolume(point));
     // Performs ROPA
     data_->kineticsMapSurfaceXML->RateOfProductionAnalysis(ropa);
   };
@@ -177,7 +176,8 @@ void ROPA::FluxAnalysis_Surface() {
     throw std::invalid_argument(
         "The selected species does not contain the selected element");
 
-  // Local point
+  // Local point. additional[0] is always the time for surface mechanisms (the coordinate,
+  // when meaningful, is a separate column), so localValue_ is always a time [s].
   unsigned int index = 0;
   for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
     if (data_->additional[0][j] >= localValue_) {
@@ -232,8 +232,7 @@ void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_in
     OpenSMOKE::OpenSMOKEVectorDouble r(NR);
 
     for (unsigned int idx = 0; idx < data_->number_of_abscissas_; idx++) {
-      const double Gamma =
-          data_->additional[data_->index_surface_sites_concentration][idx];
+      const std::vector<double> Gamma = data_->SiteDensities(idx);
       // In OpenSMOKE, this is a OpenSMOKEVectorDouble (more general for multiple
       // phases).
 
@@ -261,7 +260,8 @@ void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_in
       data_->thermodynamicsMapSurfaceXML->SetPressure(P_Pa);
 
       data_->kineticsMapSurfaceXML->ReactionRates(cGas.GetHandle(), Z.GetHandle(),
-                                                  aBulk.GetHandle(), &Gamma);
+                                                  aBulk.GetHandle(), Gamma.data(),
+                                                  data_->AreaOverVolume(idx));
       data_->kineticsMapSurfaceXML->GiveMeReactionRates(r.GetHandle());
 
       if (sum_rates) {
@@ -396,8 +396,7 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
       // If, in the future, a more complex model accounting for solid
       // activity is introduced, this will have to be changed
 
-      const double Gamma =
-          data_->additional[data_->index_surface_sites_concentration][index];
+      const std::vector<double> Gamma = data_->SiteDensities(index);
       // Calculates mole fractions
       double MWmix;
       data_->thermodynamicsMapXML->MoleFractions_From_MassFractions(x.GetHandle(), MWmix,
@@ -418,7 +417,8 @@ void ROPA::GetFormationRates_Surface(const std::string& specie, const std::strin
 
       data_->kineticsMapSurfaceXML->KineticConstants();
       data_->kineticsMapSurfaceXML->ReactionRates(cGas.GetHandle(), Z.GetHandle(),
-                                                  aBulk.GetHandle(), &Gamma);
+                                                  aBulk.GetHandle(), Gamma.data(),
+                                                  data_->AreaOverVolume(index));
       data_->kineticsMapSurfaceXML->ProductionAndDestructionRates(P.GetHandle(),
                                                                   D.GetHandle());
 

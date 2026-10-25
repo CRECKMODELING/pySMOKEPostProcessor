@@ -183,6 +183,10 @@ class PostProcessor:
         """
         The independent_variable is to be interpreted as time for batch reactors, space for
         flames, and it depends on input setup for plug flow reactors (@Length vs @ResidenceTime)
+        Surface reactors (Batch, PSR, RisingBubble) write both time and coordinate: the
+        independent variable is always the time [s], so the local/region values of every
+        analysis (ROPA, sensitivity, flux analysis, ...) are times. The coordinate is
+        available through getCoordinateProfile.
         """
         self._require_output("getIndependentVariableProfile")
         x = np.array(self.db.getIndependentVariableProfile())
@@ -213,6 +217,10 @@ class PostProcessor:
 
     def getViscosityProfile(self, as_dataframe: bool = False):
         return self._getAdditionalProfile("viscosity", as_dataframe)
+
+    def getCoordinateProfile(self, as_dataframe: bool = False):
+        """Surface reactors only: coordinate [m] (height for the rising bubble, 0 for Batch/PSR)."""
+        return self._getAdditionalProfile("coordinate", as_dataframe)
 
     # LG this is likely from previous OpenSMOKE versions, at the moment I think
     #    no solver prints the YSoot in the additional columns.
@@ -521,6 +529,9 @@ class PostProcessor:
             local_value: Local value of the domain in where perform the ROPA
             lower_value: Lower value of the domain for the region ROPA
             upper_value: Upper value of the domain for the region ROPA
+                Note: local_value, lower_value and upper_value refer to the independent
+                variable (getIndependentVariableProfile), which for surface mechanisms is
+                always the time [s], even when the reactor also writes a coordinate.
             number_of_reactions: Number Of Reactions to return after the ROPA
             two_dimensions: Activate the support for the ROPA for 2D/3D simulations (TODO: find a better name)
             region_location: 2D option
@@ -774,23 +785,6 @@ class PostProcessor:
             )
         return widget
 
-    def _require_no_surface_elements(self, method_name: str, heterogeneous_reactions: bool) -> None:
-        """
-        The surface (heterogeneous) elemental distribution is disabled for now. Gas, site and
-        bulk species cannot be put on one basis from Output.xml: gas (rho*omega/MW) and site
-        (Z*Gamma*A/V) are intensive, but the bulk masses are totals in kg and the Output
-        carries neither the volume nor the area to convert them. The C++ SpeciesClass
-        surface branch is untouched (its bulk term is still the unconverted kg/MW); remove this
-        guard once the bulk basis is sorted out.
-        """
-        if heterogeneous_reactions:
-            raise NotImplementedError(
-                "{}(heterogeneous_reactions=True) is not available yet: bulk masses are "
-                "totals [kg] and Output.xml has no volume/area to put them on the same basis "
-                "as the gas and site species. Gas (heterogeneous_reactions=False) is "
-                "unaffected.".format(method_name)
-            )
-
     def ElementalDistributionByClass(
         self,
         element: str,
@@ -807,12 +801,12 @@ class PostProcessor:
                 atoms of the element (all species, classified or not) carried by each
                 class. Species that belong to no class are not dropped from the total:
                 if they carry the element they appear as an extra "UNCLASSIFIED" column.
-                If False the values are moles of the element per unit mass of mixture.
+                If False the values are moles of the element per unit mass of mixture
+                (gas), or kmol of the element per m2 of active surface with
+                heterogeneous_reactions=True (gas rho*omega/(MW*A/V), site Z*Gamma/occupancy, bulk
+                massBulk/MW, the bulk masses being written per unit area [kg/m2]).
                 Moles conserve as sum over all phases, but it does not necessarily conserve for
                 single phases.
-                heterogeneous_reactions=True is currently DISABLED (NotImplementedError):
-                bulk masses are totals [kg] and Output.xml has no volume/area to put them on
-                the same basis as gas and site.
             heterogeneous_reactions: use the surface mechanism (gas + site + bulk species,
                 surface classes completed by the gas ones; a phase with no classified
                 species is gathered in one class, "GAS" or "BULK").
@@ -820,7 +814,6 @@ class PostProcessor:
         Returns:
             DataFrame indexed by the independent variable, one column per class.
         """
-        self._require_no_surface_elements("ElementalDistributionByClass", heterogeneous_reactions)
         widget = self._species_class_widget(heterogeneous_reactions)
         widget.elementalDistribution(element, normalize)
 
@@ -835,7 +828,8 @@ class PostProcessor:
     ) -> pd.DataFrame:
         """
         Per-species (not per-class) moles-of-element-per-unit-mass-of-mixture along
-        the independent variable - every species in the mechanism, classified or
+        the independent variable (kmol of element per m2 of active surface with
+        heterogeneous_reactions=True) - every species in the mechanism, classified or
         not. Shares its C++ numeric core with ElementalDistributionByClass (which
         aggregates this same computation by class); this is the per-species view
         elements_balance needs for its lumping/threshold logic. Does not require a
@@ -848,7 +842,6 @@ class PostProcessor:
         widget.setResults(self.db)
         if heterogeneous_reactions and self.kmhet is None:
             raise ValueError("heterogeneous_reactions=True requires surface kinetics")
-        self._require_no_surface_elements("ElementMolesBySpecies", heterogeneous_reactions)
         widget.setPhases(heterogeneous_reactions)
         widget.elementMolesBySpecies(element)
 

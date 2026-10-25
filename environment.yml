@@ -4,7 +4,7 @@ channels:
   - defaults
 dependencies:
   # Build dependencies
-  - python>=3.8
+  - python>=3.12
   - pip
   - cmake>=3.16
   - ninja  # Optional but recommended for faster builds

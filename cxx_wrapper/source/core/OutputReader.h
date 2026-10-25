@@ -125,6 +125,15 @@ class OutputReader {
   // GetPressureProfile, etc.
   const std::vector<double>& AdditionalProfile(const std::string& key) const;
 
+  // Surface layout: area over volume [1/m] at one output point, required by the surface
+  // kinetics (KineticsMap_Surface_CHEMKIN::ReactionRates). Throws if the column is
+  // missing.
+  double AreaOverVolume(const unsigned int point) const;
+
+  // Surface layout: site densities [kmol/m2] of all the site phases at one output point
+  // (0-based phase index, as expected by KineticsMap_Surface_CHEMKIN::ReactionRates).
+  std::vector<double> SiteDensities(const unsigned int point) const;
+
   int number_of_abscissas_;
   int number_of_ordinates_;
 
@@ -150,12 +159,17 @@ class OutputReader {
 
   unsigned int index_x_coord;
   unsigned int index_z_coord;
+  unsigned int index_coordinate;  // surface reactors: coordinate [m] (0 for Batch/PSR)
 
   // Surface-specific properties and quantities
   std::vector<std::vector<double>> Z;
   std::vector<std::vector<double>> massBulk;
   unsigned int index_area_over_volume;
-  unsigned int index_surface_sites_concentration;
+  // Site densities [kmol/m2]: one <additional> column per site phase ("Surface-<phase>"),
+  // in the order written by the solver, i.e. the order of the phases in the surface
+  // thermo map
+  std::vector<unsigned int> indices_of_site_densities;
+  std::vector<std::string> site_phase_names;
   std::vector<int> column_index_of_surfacefractions_profiles;
   std::vector<int> column_index_of_bulkmasses_profiles;
   std::vector<std::string> string_list_surfacefractions_sorted;
@@ -211,8 +225,8 @@ class OutputReader {
   std::vector<std::string> species_names_unsorted_;
   std::unordered_map<std::string, int> species_index_by_name_;
 
-  // Shared by Prepare()/PrepareHeterogeneous() - both start by reading the same
-  // <t-p-mw> leaf.
+  // Reads the <t-p-mw> leaf (homogeneous layouts only) 
+  // PrepareHeterogeneous() does not use it anymore.
   void ReadTPMW();
 
   // Species sorting, moved to a function for reusability across

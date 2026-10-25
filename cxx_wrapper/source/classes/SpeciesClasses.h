@@ -68,10 +68,8 @@ class SpeciesClass {
   // to no class are not dropped: if they carry the element they form an extra "UNCLASSIFIED"
   // class, so the columns always sum to one. The class names matching the values are
   // elementalClassNames() (classNames() are the mechanism's classes only).
-  // Heterogeneous mode: moles of element per m2 of surface (gas: rho*omega/(MW*A/V),
-  // site: Z*Gamma, bulk: massBulk/MW). NB: bulk masses are totals [kg], so the bulk term is NOT
-  // on the per-m2 basis of the other two; the Python entry points are disabled for surface
-  // until this is reworked.
+  // Heterogeneous mode: kmol of element per m2 of surface (gas: rho*omega/(MW*A/V),
+  // site: Z*Gamma/occupancy, bulk: massBulk/MW, bulk masses being written in kg/m2).
   void ElementalDistribution(const std::string element, const bool normalize = false);
 
   // --- per-species elemental distribution ---

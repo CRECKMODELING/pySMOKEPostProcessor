@@ -177,6 +177,17 @@ void PostProcessorCore::ValidateConsistency() {
       what = "gas+solid";
   }
 
+  if (phase() == Phase2Kind::Surface &&
+      indices_of_site_densities.size() !=
+          thermodynamicsMapSurfaceXML->number_of_site_phases(0)) {
+    throw std::invalid_argument(
+        "Output.xml and the surface kinetic mechanism have a different number of site "
+        "phases (" +
+        std::to_string(thermodynamicsMapSurfaceXML->number_of_site_phases(0)) +
+        " in the mechanism, " + std::to_string(indices_of_site_densities.size()) +
+        " in the Output)");
+  }
+
   if (expected != omega.size()) {
     throw std::invalid_argument(
         std::string("Output.xml file contains only a subset of the total species in the kinetic mechanism (") +
@@ -225,7 +236,7 @@ void PostProcessorCore::SurfaceReactionRatesAt(const unsigned int index,
                                                          omega_local.GetHandle());
   const double P_Pa = additional[index_P][index];
   const double T = additional[index_T][index];
-  const double Gamma = additional[index_surface_sites_concentration][index];
+  const std::vector<double> Gamma = SiteDensities(index);
   Product(P_Pa / PhysicalConstants::R_J_kmol / T, x, &cGas);
 
   kineticsMapSurfaceXML->SetTemperature(T);
@@ -233,8 +244,9 @@ void PostProcessorCore::SurfaceReactionRatesAt(const unsigned int index,
   thermodynamicsMapSurfaceXML->SetTemperature(T);
   thermodynamicsMapSurfaceXML->SetPressure(P_Pa);
   kineticsMapSurfaceXML->KineticConstants();
-  kineticsMapSurfaceXML->ReactionRates(cGas.GetHandle(), Z_local.GetHandle(), aBulk.GetHandle(),
-                                       &Gamma);
+  kineticsMapSurfaceXML->ReactionRates(cGas.GetHandle(), Z_local.GetHandle(),
+                                       aBulk.GetHandle(), Gamma.data(),
+                                       AreaOverVolume(index));
   ChangeDimensions(kineticsMapSurfaceXML->NumberOfReactions(), &r, true);
   kineticsMapSurfaceXML->GiveMeReactionRates(r.GetHandle());
 }

@@ -52,7 +52,7 @@ OutputReader::OutputReader(void) {
   index_z_coord = -1;
   index_volume = -1;
   index_area_over_volume = -1;
-  index_surface_sites_concentration = -1;
+  index_coordinate = -1;
 
   iSensitivityEnabled_ = false;
   iSensitivityHeterogeneousEnabled_ = false;
@@ -390,8 +390,13 @@ void OutputReader::PrepareHeterogeneous() {
   string_list_additional.clear();
   list_of_conversion_species_.clear();
 
-  // this part is the same for heterogeneous kinetics
-  ReadTPMW();
+  // No <t-p-mw> leaf here: the surface reactors do not write it. Temperature, pressure
+  // and molecular weight are located by their <additional> column names.
+  index_T = -1;
+  index_P = -1;
+  index_MW = -1;
+  indices_of_site_densities.clear();
+  site_phase_names.clear();
 
   // Additional
   // In heterogeneous phases, we need more/different additional parameters
@@ -422,26 +427,34 @@ void OutputReader::PrepareHeterogeneous() {
         if (dummy == "x-coord") index_x_coord = j;
         if (dummy == "z-coord") index_z_coord = j;
         if (dummy == "volume") index_volume = j;
+        if (dummy == "temperature") index_T = j;
+        if (dummy == "pressure") index_P = j;
+        if (dummy == "mol-weight") index_MW = j;
+        if (dummy == "coordinate") index_coordinate = j;
         if (dummy == "area-over-volume") index_area_over_volume = j;
-        if (dummy == "CARBON") index_surface_sites_concentration = j;
-        /*
-        LG: About the "CARBON" name: I added its print in the OpenSMOKEpp library,
-        and it is the sites concentration in kmol/m2.
-        For C-deposition, it is ok, while for catalytic-type problems, it is not:
-        in the input, the surface would be called something like "Surface-NI",
-        and the printed name would then be just "NI".
-        It might be better to look not for the exact name but to print the "Surface-"
-        keyword and look for anything that starts with that.
-        Further note: in OpenSMOKEpp, AC allowed to have multiple surface phases.
-                      This is not considered here, and also not important at the moment.
-        TODO: fix this better.
-        */
+
+        // Site densities [kmol/m2], one per site phase, written as "Surface-<phase name>"
+        if (dummy.rfind("Surface-", 0) == 0) {
+          indices_of_site_densities.push_back(j);
+          site_phase_names.push_back(dummy.substr(8));
+        }
 
         stream >> dummy;
       }
     } else {
       throw std::invalid_argument("Corrupted xml file: missing the additional leaf");
     }
+
+    if (index_T == static_cast<unsigned int>(-1) ||
+        index_P == static_cast<unsigned int>(-1) ||
+        index_MW == static_cast<unsigned int>(-1))
+      throw std::invalid_argument(
+          "Corrupted xml file: the <additional> leaf has no temperature, pressure or "
+          "mol-weight column");
+    if (indices_of_site_densities.empty())
+      throw std::invalid_argument(
+          "Corrupted xml file: the <additional> leaf has no site density "
+          "(Surface-<phase>) column");
   }
 
   // Species (gas mass fractions)
@@ -685,6 +698,21 @@ std::pair<std::vector<double>, std::vector<double>> OutputReader::GetMassOverM0P
   if (!IsCondensedPhase())
     throw std::invalid_argument("mass/m0 profiles exist only for liquid/solid Output.xml");
   return std::make_pair(additional[0], mass_over_m0[SpeciesIndexFromName(name)]);
+}
+
+double OutputReader::AreaOverVolume(const unsigned int point) const {
+  if (index_area_over_volume == static_cast<unsigned int>(-1))
+    throw std::invalid_argument(
+        "Output.xml has no \"area-over-volume\" <additional> column, "
+        "required by the surface kinetics");
+  return additional[index_area_over_volume][point];
+}
+
+std::vector<double> OutputReader::SiteDensities(const unsigned int point) const {
+  std::vector<double> Gamma(indices_of_site_densities.size());
+  for (unsigned int k = 0; k < indices_of_site_densities.size(); k++)
+    Gamma[k] = additional[indices_of_site_densities[k]][point];
+  return Gamma;
 }
 
 const std::vector<double>& OutputReader::GetIndependentVariableProfile() const {
