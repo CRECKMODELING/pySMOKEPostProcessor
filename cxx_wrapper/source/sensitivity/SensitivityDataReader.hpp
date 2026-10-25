@@ -225,26 +225,45 @@ void SensitivityDataReader::ReadFromChildFile(const std::string name) {
     // The solvers' coefficients are d(m_i/m0)/dparameter: normalise against m_i/m0
     variable_ = data_->mass_over_m0[data_->SpeciesIndexFromName(name)];
   } else {
-    // recognizing the global index of species
+    // recognizing the target: gas species first, then (surface layout) site and bulk species
     unsigned int species_index = 0;
     bool found = false;
-    // IMPORTANT NOTE: we should put a try/catch here, right now I'm only performing
-    // sensitivity on gas-phase species, I'm surely not interested in surface ones, but I
-    // think I am actually interested in the bulk masses sensitivities. So - eventually -
-    // we will deal with exceptions on the names
     for (unsigned int j = 0; j < data_->string_list_massfractions_sorted.size(); j++)
       if (name == data_->string_list_massfractions_sorted[j]) {
         species_index = data_->sorted_index[j];
         found = true;
         break;
       }
-    if (!found) throw std::invalid_argument("Unknown sensitivity target: " + name);
 
-    // from mass to mole fractions (only performed on gas-phase species)
-    for (unsigned int i = 0; i < number_of_points_; i++)
-      variable_[i] = data_->omega[species_index][i] *
-                     data_->additional[data_->index_MW][i] /
-                     data_->mw_species_[species_index];
+    if (found) {
+      // from mass to mole fractions (gas-phase species)
+      for (unsigned int i = 0; i < number_of_points_; i++)
+        variable_[i] = data_->omega[species_index][i] *
+                       data_->additional[data_->index_MW][i] /
+                       data_->mw_species_[species_index];
+    } else if (phase_ == Phase2Kind::Surface) {
+      // site species: coefficients refer to the site fractions
+      for (unsigned int j = 0; j < data_->string_list_surfacefractions_sorted.size(); j++)
+        if (name == data_->string_list_surfacefractions_sorted[j]) {
+          variable_ = data_->Z[data_->sorted_index_surface[j]];
+          found = true;
+          break;
+        }
+      // bulk species: the solver's coefficients refer to the TOTAL bulk mass [kg], while
+      // Output.xml only stores the mass per unit area [kg/m2] and no area/volume column.
+      // Normalising against the specific mass therefore rescales every reaction by the
+      // same factor A (exact for constant area): the ranking is unchanged, but the
+      // absolute values are off by A. They can drift slightly if the effective area
+      // varies in time (roughness, soot deposition).
+      if (!found)
+        for (unsigned int j = 0; j < data_->string_list_bulkmasses_sorted.size(); j++)
+          if (name == data_->string_list_bulkmasses_sorted[j]) {
+            variable_ = data_->massBulk[data_->sorted_index_bulk[j]];
+            found = true;
+            break;
+          }
+    }
+    if (!found) throw std::invalid_argument("Unknown sensitivity target: " + name);
   }
 }
 
