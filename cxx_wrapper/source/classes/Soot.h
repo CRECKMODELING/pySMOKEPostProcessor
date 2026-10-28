@@ -180,6 +180,8 @@ class Soot {
   // Over BINs with Bin_section >= min_section and a finite property value:
   //   weighting = "mass"   -> w_i = N_i m_i   (kg/m3),  N_i = C_i * N_A --- used for fv and SSA
   //               "carbon" -> w_i = C_i nC_i  (mol of C/m3); for p = H/C --- used for H/C ratio
+  //               "number" -> w_i = C_i max(numPP_i, 1)  (mol of primary particles/m3); for
+  //                           p = Dpp this gives the number-averaged primary-particle diameter
   // `property` holds one value per BIN, in BIN order (e.g. htoc(), dpp()).
   // Returns columns abscissa, mean (NaN where there is no soot), mass_kg_per_m3.
   std::map<std::string, std::vector<double>> AveragedProfile(

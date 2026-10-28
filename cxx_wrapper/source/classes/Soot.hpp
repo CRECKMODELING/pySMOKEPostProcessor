@@ -328,17 +328,19 @@ std::map<std::string, std::vector<double>> Soot::AveragedProfile(
     const std::string& weighting) const {
   if (data_ == nullptr || !data_->gasKinetics()->soot_available_)
     throw std::invalid_argument("The mechanism has no <SootProperties> block");
-  if (weighting != "mass" && weighting != "carbon")
-    throw std::invalid_argument("weighting must be \"mass\" or \"carbon\"");
+  if (weighting != "mass" && weighting != "carbon" && weighting != "number")
+    throw std::invalid_argument("weighting must be \"mass\", \"carbon\" or \"number\"");
 
   const unsigned int nbins = data_->gasKinetics()->soot_number_of_bins_;
   if (property.size() != nbins)
     throw std::invalid_argument("property must hold one value per BIN");
   const auto& bin_index = data_->gasKinetics()->soot_bin_index_;
   const auto& bin_nc = data_->gasKinetics()->soot_bin_nc_;
+  const auto& bin_numpp = data_->gasKinetics()->soot_bin_numpp_;
   const auto& section = data_->gasKinetics()->soot_bin_section_;
   const std::vector<double>& rho = data_->AdditionalProfile("density");  // kg/m3
   const bool carbon_weighted = (weighting == "carbon");
+  const bool number_weighted = (weighting == "number");
 
   std::vector<unsigned int> bins;
   for (unsigned int b = 0; b < nbins; b++)
@@ -360,6 +362,11 @@ std::map<std::string, std::vector<double>> Soot::AveragedProfile(
       mass[j] += m_b;
       double w_b = m_b;
       if (carbon_weighted) w_b = C[b] * bin_nc[b];  // mol of C/m3
+      if (number_weighted) {
+        double npp_eff = bin_numpp[b];
+        if (npp_eff < 1.0) npp_eff = 1.0;  // nascent BINs count as one primary particle
+        w_b = C[b] * npp_eff;                // mol of primary particles/m3
+      }
       weight_sum += w_b;
       weighted_sum += w_b * property[b];
     }

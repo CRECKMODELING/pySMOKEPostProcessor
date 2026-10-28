@@ -222,289 +222,6 @@ class PostProcessor:
         """Surface reactors only: coordinate [m] (height for the rising bubble, 0 for Batch/PSR)."""
         return self._getAdditionalProfile("coordinate", as_dataframe)
 
-    # LG this is likely from previous OpenSMOKE versions, at the moment I think
-    #    no solver prints the YSoot in the additional columns.
-    def getYSootProfile(self, as_dataframe: bool = False): 
-        return self._getAdditionalProfile("YSoot", as_dataframe)
-
-
-    def _getAveragedSootProfile(
-        self,
-        key: str,
-        prop,
-        as_dataframe: bool = False,
-        min_section: int = 5,
-        weighting: str = "mass",
-    ):
-        """Shared implementation behind the averaged soot getters: `prop` is a
-        per-BIN property (one value per BIN, e.g. self.soot.htoc()), averaged along
-        the abscissa over the BINs with Bin_section >= min_section. weighting="mass"
-        weighs each BIN by its soot mass, "carbon" by its moles of carbon. NaN where
-        there is no soot.
-        Note: default weighting should be 'carbon' only for H/C ratio
-        Args:
-            key:
-
-        """
-        self._require_output(key)
-        cols = self.soot.averagedProfile(prop, min_section, weighting)
-        x = np.array(cols["abscissa"])
-        y = np.array(cols["mean"])
-        if as_dataframe:
-            return pd.DataFrame(
-                {key: y, "soot_mass[kg/m3]": np.array(cols["mass_kg_per_m3"])}, index=x
-            )
-        return x, y
-    
-    def getFvSootProfile(self, as_dataframe: bool = False, min_section: int = 5):
-        """Soot volume fraction [-] along the abscissa.
-        Needs a <SootProperties> block.
-
-        Args:
-            as_dataframe: return a DataFrame ("fv[-]", "soot_mass[kg/m3]",
-                indexed by the independent variable) instead of the (x, fv)
-                tuple.
-            min_section: only BINs with Bin_section >= min_section count as soot.
-
-        Returns:
-            (x, fv) tuple of np.ndarray (independent variable, volume fraction),
-            or a DataFrame (columns "fv[-]", "soot_mass[kg/m3]") when
-            as_dataframe=True.
-        """
-        with np.errstate(divide="ignore"):
-            specific_volume = 1.0 / np.array(self.soot.density())  # m3/kg
-        df = self._getAveragedSootProfile(
-            "1/rho_soot[m3/kg]", specific_volume, True, min_section, "mass"
-        )
-        mass = df["soot_mass[kg/m3]"].to_numpy()
-        has_soot = mass > 0.0
-        fv = np.zeros_like(mass)
-        fv[has_soot] = df["1/rho_soot[m3/kg]"].to_numpy()[has_soot] * mass[has_soot]
-        x = df.index.to_numpy()
-        if as_dataframe:
-            return pd.DataFrame({"fv[-]": fv, "soot_mass[kg/m3]": mass}, index=x)
-        return x, fv
-
-    def getFvProfileByClass(self, as_dataframe: bool = False, min_section: int = 5):
-        """Soot volume fraction [-] along the abscissa, split by soot species class
-        (e.g. SOOT-LIQUID-LIKE-PARTICLES, SOOT-PRIMARY-PARTICLES, SOOT-AGGREGATES-I).
-        Needs both a <SootProperties> and a <SpeciesClasses> block in kinetics.xml.
-
-        Each class gets the volume fraction of its own BINs, sum_b rho * omega_b / rho_soot_b
-        (the same quantity as getFvSootProfile, restricted to the class), so if the classes
-        partition the soot BINs their columns add up to getFvSootProfile. Only classes with at
-        least one BIN with Bin_section >= min_section are returned; classes with no soot BIN
-        (the gas ones) are left out.
-
-        Args:
-            as_dataframe: return a DataFrame instead of the tuple.
-            min_section: only BINs with Bin_section >= min_section count as soot.
-
-        Returns:
-            (x, fv, class_names): x the independent variable (np.ndarray), fv the volume
-            fractions as an array of shape (number of classes, number of points) and
-            class_names the matching list of names; or, with as_dataframe=True, a DataFrame
-            whose columns are the independent variable (named as in the Output, e.g.
-            "time [s]") followed by one column per class.
-        """
-        self._require_output("getFvProfileByClass")
-        self._require_kinetics("getFvProfileByClass")
-        if not self.soot.sootAvailable():
-            raise ValueError("The mechanism has no <SootProperties> block")
-        if not self.km.hasSpeciesClasses():
-            raise ValueError("The mechanism has no <SpeciesClasses> block")
-
-        bin_species = set(self.soot.index())
-        bin_section = dict(zip(self.soot.index(), self.soot.section()))
-        class_names, fv_list, x = [], [], None
-        for name, members in zip(self.km.speciesClassNames(), self.km.speciesClassMembers()):
-            if not any(m in bin_species and bin_section[m] >= min_section for m in members):
-                continue
-            cols = self.soot.volumeFractionOfSpecies(list(members), min_section)
-            x = np.array(cols["abscissa"])
-            class_names.append(name)
-            fv_list.append(np.array(cols["fv"]))
-
-        if not class_names:
-            raise ValueError("No species class contains soot BINs (Bin_section >= {})".format(min_section))
-
-        fv = np.vstack(fv_list)
-        if as_dataframe:
-            df = pd.DataFrame(fv.T, columns=class_names)
-            df.insert(0, self.db.independentVariableName(), x)
-            return df
-        return x, fv, class_names
-
-
-
-    def getSSASootProfile(self, as_dataframe: bool = False, min_section: int = 5):
-        """Mean soot specific surface area [m2/kg] along the abscissa, mass-weighted
-        over the BINs with Bin_section >= min_section (total soot surface / total
-        soot mass), each BIN having SSA = pi*Dpp**2*numPP/Bin_mass (numPP <= 0
-        counted as 1). NaN where there is no soot. Needs a <SootProperties> block.
-
-        Args:
-            as_dataframe: return a DataFrame ("SSA[m2/kg]", "soot_mass[kg/m3]",
-                indexed by the independent variable) instead of the (x, y) tuple.
-            min_section: only BINs with Bin_section >= min_section count as soot.
-
-        Returns:
-            (x, y) tuple of np.ndarray (independent variable, SSA), or a
-            DataFrame (columns "SSA[m2/kg]", "soot_mass[kg/m3]") when
-            as_dataframe=True.
-        """
-        return self._getAveragedSootProfile(
-            "SSA[m2/kg]", self.soot.ssa(min_section), as_dataframe, min_section, "mass"
-        )
-
-
-
-    def getHtoCSootProfile(
-        self, as_dataframe: bool = False, min_section: int = 5, weighting: str = "mass"
-    ):
-        """Mean soot H/C [-] along the abscissa over the BINs with
-        Bin_section >= min_section. weighting="mass" is the mass-weighted mean of the
-        per-BIN H/C; "carbon" gives exactly total H atoms / total C atoms. Needs a
-        <SootProperties> block.
-
-        Args:
-            as_dataframe: return a DataFrame ("H/C[-]", "soot_mass[kg/m3]",
-                indexed by the independent variable) instead of the (x, y) tuple.
-            min_section: only BINs with Bin_section >= min_section count as soot.
-            weighting: "mass" (mass-weighted mean of per-BIN H/C) or "carbon"
-                (moles of H / moles of C).
-
-        Returns:
-            (x, y) tuple of np.ndarray (independent variable, H/C), or a
-            DataFrame (columns "H/C[-]", "soot_mass[kg/m3]") when
-            as_dataframe=True.
-        """
-        return self._getAveragedSootProfile(
-            "H/C[-]", self.soot.htoc(), as_dataframe, min_section, weighting
-        )
-
-    def _build_soot_properties_dataframe(self):
-        s = self.soot
-        if not s.sootAvailable():
-            return None
-        species = self.km.speciesNames()
-        names = [species[i] if 0 <= i < len(species) else None for i in s.index()]
-        return pd.DataFrame(
-            {
-                "Bin_index": list(s.index()),
-                "Bin_name": names,
-                "nC[-]": list(s.nc()),
-                "nH[-]": list(s.nh()),
-                "nO[-]": list(s.no()),
-                "H/C[-]": list(s.htoc()),
-                "MW[kg/kmol]": list(s.mw()),
-                "density[kg/m3]": list(s.density()),
-                "mass[kg]": list(s.mass()),
-                "volume[m3]": list(s.volume()),
-                "Dsph[m]": list(s.dsph()),
-                "Dcol[m]": list(s.dcol()),
-                "Dpp[m]": list(s.dpp()),
-                "Df[-]": list(s.df()),
-                "numPP[#]": list(s.numpp()),
-                "SSA[m2/kg]": list(s.ssa()),
-                "Bin_section": list(s.section()),
-            }
-        )
-
-    def SootPSD(
-        self,
-        local_value: float,
-        particle_type: str = "all",
-        diameter_type: str = "dmob",
-        min_section: int = 1,
-        correlation_name: str = "Kelesidis",
-        merge_tol: float = 0.20,
-        n_sections: int = 0,
-    ):
-        """Soot particle size distribution.
-        Pre-requisite: the mechanism has to be compiled with SootProperties enabled.
-
-        Args:
-            local_value: coordinate at which the analysis is performed.
-            particle_type: 
-                "all" keeps every BIN with Bin_section >= min_section, each 
-                    counted as one particle (BINliq are counted as numPP=1) 
-                    -> PSD, dN/dlog10(d).
-                "primary" -> the primary-particle size distribution (PPSD):
-                    every BIN (single particles AND aggregates) contributes 
-                    the primary particles it is made of, classified by that 
-                    BIN's own dpp.
-                    Only diameter_type="dpp" is valid with this.
-            diameter_type: "dmob" mobility diameter dm = f(Dpp, numPP), 
-                            "dpp" primary-particle diameter, 
-                            "dcol" collision diameter, 
-                            "dva" volume-equivalent sphere diameter.
-            min_section: only BINs with Bin_section >= min_section are kept.
-                Defaults to 1 here (OpenSMOKEpp standard).
-            correlation_name: only used when diameter_type="dmob" - 
-                Literature correlation used to describe the mobility diameter:
-                "Kelesidis" -> dm = Dpp*numPP**0.45 (Kelesidis et al. 2017,
-                    Carbon, 10.1016/j.carbon.2017.06.004).
-                "Sorensen"  -> dm = Dpp*numPP**0.465 (Sorensen 2011, Aerosol
-                    Sci. Technol., 10.1080/02786826.2011.560909).
-                "Rissler"   -> dm = 0.794*Dpp*numPP**0.51 (Rissler et al. 2013,
-                    Aerosol Sci. Technol., 10.1080/02786826.2013.791381).
-            merge_tol: relative tolerance used to merge near-equal diameters
-                into sections (representative = geometric mean) before
-                dN/dlog10(d) is formed. Only used with n_sections=0.
-            n_sections: how the diameters are grouped before dN/dlog10(d) is
-                        formed.
-                n_sections = 0, the old method is used, meaning a certain 
-                        threshold is chosen to decide the diameter merge.
-                n_sections < 0, the number of sections is automatically 
-                        chosen depending on the number of soot sections 
-                        (default: start from BIN1).
-                n_sections > 0, user-imposed number of sections. 
-                    
-
-        Returns:
-            A DataFrame (<d>[nm], <d>_min[nm], <d>_max[nm], N[#/m3], n_bins,
-            Dlog10(<d>[nm]), dN/dlog10(<d>[nm])[#/m3]); the gas state actually
-            used (abscissa, T, P, rho, MW) plus particle_type, diameter_type,
-            min_section, correlation_name, local_value are in df.attrs. For
-            particle_type="primary", N[#/m3] is a primary-particle number
-            density and is what should be plotted directly (as
-            ``plot_distribution`` does)
-        """
-        return compute_psd(
-            self,
-            local_value,
-            particle_type=particle_type,
-            diameter_type=diameter_type,
-            min_section=min_section,
-            correlation_name=correlation_name,
-            merge_tol=merge_tol,
-            n_sections=n_sections,
-        )
-
-    def SootPPSD(
-        self,
-        local_value: float,
-        min_section: int = 5,
-        merge_tol: float = 0.20,
-        n_sections: int = 0,
-    ):
-        """Soot primary-particle size distribution (PPSD).
-        Shortcut for ``SootPSD(local_value, particle_type="primary",
-        diameter_type="dpp", ...)``; 
-        N[#/m3] vs dpp[nm] is the quantity to plot.
-
-        
-        """
-        return self.SootPSD(
-            local_value,
-            particle_type="primary",
-            diameter_type="dpp",
-            min_section=min_section,
-            merge_tol=merge_tol,
-            n_sections=n_sections,
-        )
-
     def RateOfProductionAnalysis(
         self,
         species: str,
@@ -1187,3 +904,305 @@ class PostProcessor:
 
 # alternative : do a local ropa to set values; if you don't find the reaction,
 # set the value to zero
+
+    # ------------------------------------------------------------------
+    #           Soot methods
+    # ------------------------------------------------------------------
+
+    # LG this is likely from previous OpenSMOKE versions, at the moment I think
+    #    no solver prints the YSoot in the additional columns.
+    def getYSootProfile(self, as_dataframe: bool = False): 
+        return self._getAdditionalProfile("YSoot", as_dataframe)
+
+
+    def _getAveragedSootProfile(
+        self,
+        key: str,
+        prop,
+        as_dataframe: bool = False,
+        min_section: int = 5,
+        weighting: str = "mass",
+    ):
+        """Shared implementation behind the averaged soot getters: `prop` is a
+        per-BIN property (one value per BIN, e.g. self.soot.htoc()), averaged along
+        the abscissa over the BINs with Bin_section >= min_section. weighting="mass"
+        weighs each BIN by its soot mass, "carbon" by its moles of carbon, "number" by its
+        primary particle count (numPP <= 0 counted as 1). NaN where there is no soot.
+        Note: default weighting should be 'carbon' only for H/C ratio
+        Args:
+            key:
+
+        """
+        self._require_output(key)
+        cols = self.soot.averagedProfile(prop, min_section, weighting)
+        x = np.array(cols["abscissa"])
+        y = np.array(cols["mean"])
+        if as_dataframe:
+            return pd.DataFrame(
+                {key: y, "soot_mass[kg/m3]": np.array(cols["mass_kg_per_m3"])}, index=x
+            )
+        return x, y
+    
+    def getFvSootProfile(self, as_dataframe: bool = False, min_section: int = 5):
+        """Soot volume fraction [-] along the abscissa.
+        Needs a <SootProperties> block.
+
+        Args:
+            as_dataframe: return a DataFrame ("fv[-]", "soot_mass[kg/m3]",
+                indexed by the independent variable) instead of the (x, fv)
+                tuple.
+            min_section: only BINs with Bin_section >= min_section count as soot.
+
+        Returns:
+            (x, fv) tuple of np.ndarray (independent variable, volume fraction),
+            or a DataFrame (columns "fv[-]", "soot_mass[kg/m3]") when
+            as_dataframe=True.
+        """
+        with np.errstate(divide="ignore"):
+            specific_volume = 1.0 / np.array(self.soot.density())  # m3/kg
+        df = self._getAveragedSootProfile(
+            "1/rho_soot[m3/kg]", specific_volume, True, min_section, "mass"
+        )
+        mass = df["soot_mass[kg/m3]"].to_numpy()
+        has_soot = mass > 0.0
+        fv = np.zeros_like(mass)
+        fv[has_soot] = df["1/rho_soot[m3/kg]"].to_numpy()[has_soot] * mass[has_soot]
+        x = df.index.to_numpy()
+        if as_dataframe:
+            return pd.DataFrame({"fv[-]": fv, "soot_mass[kg/m3]": mass}, index=x)
+        return x, fv
+
+    def getFvProfileByClass(self, as_dataframe: bool = False, min_section: int = 5):
+        """Soot volume fraction [-] along the abscissa, split by soot species class
+        (e.g. SOOT-LIQUID-LIKE-PARTICLES, SOOT-PRIMARY-PARTICLES, SOOT-AGGREGATES-I).
+        Needs both a <SootProperties> and a <SpeciesClasses> block in kinetics.xml.
+
+        Each class gets the volume fraction of its own BINs, sum_b rho * omega_b / rho_soot_b
+        (the same quantity as getFvSootProfile, restricted to the class), so if the classes
+        partition the soot BINs their columns add up to getFvSootProfile. Only classes with at
+        least one BIN with Bin_section >= min_section are returned; classes with no soot BIN
+        (the gas ones) are left out.
+
+        Args:
+            as_dataframe: return a DataFrame instead of the tuple.
+            min_section: only BINs with Bin_section >= min_section count as soot.
+
+        Returns:
+            (x, fv, class_names): x the independent variable (np.ndarray), fv the volume
+            fractions as an array of shape (number of classes, number of points) and
+            class_names the matching list of names; or, with as_dataframe=True, a DataFrame
+            whose columns are the independent variable (named as in the Output, e.g.
+            "time [s]") followed by one column per class.
+        """
+        self._require_output("getFvProfileByClass")
+        self._require_kinetics("getFvProfileByClass")
+        if not self.soot.sootAvailable():
+            raise ValueError("The mechanism has no <SootProperties> block")
+        if not self.km.hasSpeciesClasses():
+            raise ValueError("The mechanism has no <SpeciesClasses> block")
+
+        bin_species = set(self.soot.index())
+        bin_section = dict(zip(self.soot.index(), self.soot.section()))
+        class_names, fv_list, x = [], [], None
+        for name, members in zip(self.km.speciesClassNames(), self.km.speciesClassMembers()):
+            if not any(m in bin_species and bin_section[m] >= min_section for m in members):
+                continue
+            cols = self.soot.volumeFractionOfSpecies(list(members), min_section)
+            x = np.array(cols["abscissa"])
+            class_names.append(name)
+            fv_list.append(np.array(cols["fv"]))
+
+        if not class_names:
+            raise ValueError("No species class contains soot BINs (Bin_section >= {})".format(min_section))
+
+        fv = np.vstack(fv_list)
+        if as_dataframe:
+            df = pd.DataFrame(fv.T, columns=class_names)
+            df.insert(0, self.db.independentVariableName(), x)
+            return df
+        return x, fv, class_names
+
+
+
+    def getSSASootProfile(self, as_dataframe: bool = False, min_section: int = 5):
+        """Mean soot specific surface area [m2/kg] along the abscissa, mass-weighted
+        over the BINs with Bin_section >= min_section (total soot surface / total
+        soot mass), each BIN having SSA = pi*Dpp**2*numPP/Bin_mass (numPP <= 0
+        counted as 1). NaN where there is no soot. Needs a <SootProperties> block.
+
+        Args:
+            as_dataframe: return a DataFrame ("SSA[m2/kg]", "soot_mass[kg/m3]",
+                indexed by the independent variable) instead of the (x, y) tuple.
+            min_section: only BINs with Bin_section >= min_section count as soot.
+
+        Returns:
+            (x, y) tuple of np.ndarray (independent variable, SSA), or a
+            DataFrame (columns "SSA[m2/kg]", "soot_mass[kg/m3]") when
+            as_dataframe=True.
+        """
+        return self._getAveragedSootProfile(
+            "SSA[m2/kg]", self.soot.ssa(min_section), as_dataframe, min_section, "mass"
+        )
+
+
+
+    def getDppSootProfile(self, as_dataframe: bool = False, min_section: int = 5):
+        """Number-averaged primary-particle diameter Dpp [m] along the abscissa, over
+        the BINs with Bin_section >= min_section, each BIN weighted by its primary
+        particle count (numPP <= 0 counted as 1). NaN where there is no soot.
+        Needs a <SootProperties> block.
+
+        Args:
+            as_dataframe: return a DataFrame ("Dpp[m]", "soot_mass[kg/m3]", indexed by
+                the independent variable) instead of the (x, Dpp) tuple.
+            min_section: only BINs with Bin_section >= min_section count as soot.
+        """
+        return self._getAveragedSootProfile(
+            "Dpp[m]", self.soot.dpp(), as_dataframe, min_section, "number"
+        )
+
+    def getHtoCSootProfile(
+        self, as_dataframe: bool = False, min_section: int = 5, weighting: str = "mass"
+    ):
+        """Mean soot H/C [-] along the abscissa over the BINs with
+        Bin_section >= min_section. weighting="mass" is the mass-weighted mean of the
+        per-BIN H/C; "carbon" gives exactly total H atoms / total C atoms. Needs a
+        <SootProperties> block.
+
+        Args:
+            as_dataframe: return a DataFrame ("H/C[-]", "soot_mass[kg/m3]",
+                indexed by the independent variable) instead of the (x, y) tuple.
+            min_section: only BINs with Bin_section >= min_section count as soot.
+            weighting: "mass" (mass-weighted mean of per-BIN H/C) or "carbon"
+                (moles of H / moles of C).
+
+        Returns:
+            (x, y) tuple of np.ndarray (independent variable, H/C), or a
+            DataFrame (columns "H/C[-]", "soot_mass[kg/m3]") when
+            as_dataframe=True.
+        """
+        return self._getAveragedSootProfile(
+            "H/C[-]", self.soot.htoc(), as_dataframe, min_section, weighting
+        )
+
+    def _build_soot_properties_dataframe(self):
+        s = self.soot
+        if not s.sootAvailable():
+            return None
+        species = self.km.speciesNames()
+        names = [species[i] if 0 <= i < len(species) else None for i in s.index()]
+        return pd.DataFrame(
+            {
+                "Bin_index": list(s.index()),
+                "Bin_name": names,
+                "nC[-]": list(s.nc()),
+                "nH[-]": list(s.nh()),
+                "nO[-]": list(s.no()),
+                "H/C[-]": list(s.htoc()),
+                "MW[kg/kmol]": list(s.mw()),
+                "density[kg/m3]": list(s.density()),
+                "mass[kg]": list(s.mass()),
+                "volume[m3]": list(s.volume()),
+                "Dsph[m]": list(s.dsph()),
+                "Dcol[m]": list(s.dcol()),
+                "Dpp[m]": list(s.dpp()),
+                "Df[-]": list(s.df()),
+                "numPP[#]": list(s.numpp()),
+                "SSA[m2/kg]": list(s.ssa()),
+                "Bin_section": list(s.section()),
+            }
+        )
+
+    def SootPSD(
+        self,
+        local_value: float,
+        particle_type: str = "all",
+        diameter_type: str = "dmob",
+        min_section: int = 1,
+        correlation_name: str = "Kelesidis",
+        merge_tol: float = 0.20,
+        n_sections: int = 0,
+    ):
+        """Soot particle size distribution.
+        Pre-requisite: the mechanism has to be compiled with SootProperties enabled.
+
+        Args:
+            local_value: coordinate at which the analysis is performed.
+            particle_type: 
+                "all" keeps every BIN with Bin_section >= min_section, each 
+                    counted as one particle (BINliq are counted as numPP=1) 
+                    -> PSD, dN/dlog10(d).
+                "primary" -> the primary-particle size distribution (PPSD):
+                    every BIN (single particles AND aggregates) contributes 
+                    the primary particles it is made of, classified by that 
+                    BIN's own dpp.
+                    Only diameter_type="dpp" is valid with this.
+            diameter_type: "dmob" mobility diameter dm = f(Dpp, numPP), 
+                            "dpp" primary-particle diameter, 
+                            "dcol" collision diameter, 
+                            "dva" volume-equivalent sphere diameter.
+            min_section: only BINs with Bin_section >= min_section are kept.
+                Defaults to 1 here (OpenSMOKEpp standard).
+            correlation_name: only used when diameter_type="dmob" - 
+                Literature correlation used to describe the mobility diameter:
+                "Kelesidis" -> dm = Dpp*numPP**0.45 (Kelesidis et al. 2017,
+                    Carbon, 10.1016/j.carbon.2017.06.004).
+                "Sorensen"  -> dm = Dpp*numPP**0.465 (Sorensen 2011, Aerosol
+                    Sci. Technol., 10.1080/02786826.2011.560909).
+                "Rissler"   -> dm = 0.794*Dpp*numPP**0.51 (Rissler et al. 2013,
+                    Aerosol Sci. Technol., 10.1080/02786826.2013.791381).
+            merge_tol: relative tolerance used to merge near-equal diameters
+                into sections (representative = geometric mean) before
+                dN/dlog10(d) is formed. Only used with n_sections=0.
+            n_sections: how the diameters are grouped before dN/dlog10(d) is
+                        formed.
+                n_sections = 0, the old method is used, meaning a certain 
+                        threshold is chosen to decide the diameter merge.
+                n_sections < 0, the number of sections is automatically 
+                        chosen depending on the number of soot sections 
+                        (default: start from BIN1).
+                n_sections > 0, user-imposed number of sections. 
+                    
+
+        Returns:
+            A DataFrame (<d>[nm], <d>_min[nm], <d>_max[nm], N[#/m3], n_bins,
+            Dlog10(<d>[nm]), dN/dlog10(<d>[nm])[#/m3]); the gas state actually
+            used (abscissa, T, P, rho, MW) plus particle_type, diameter_type,
+            min_section, correlation_name, local_value are in df.attrs. For
+            particle_type="primary", N[#/m3] is a primary-particle number
+            density and is what should be plotted directly (as
+            ``plot_distribution`` does)
+        """
+        return compute_psd(
+            self,
+            local_value,
+            particle_type=particle_type,
+            diameter_type=diameter_type,
+            min_section=min_section,
+            correlation_name=correlation_name,
+            merge_tol=merge_tol,
+            n_sections=n_sections,
+        )
+
+    def SootPPSD(
+        self,
+        local_value: float,
+        min_section: int = 5,
+        merge_tol: float = 0.20,
+        n_sections: int = 0,
+    ):
+        """Soot primary-particle size distribution (PPSD).
+        Shortcut for ``SootPSD(local_value, particle_type="primary",
+        diameter_type="dpp", ...)``; 
+        N[#/m3] vs dpp[nm] is the quantity to plot.
+
+        
+        """
+        return self.SootPSD(
+            local_value,
+            particle_type="primary",
+            diameter_type="dpp",
+            min_section=min_section,
+            merge_tol=merge_tol,
+            n_sections=n_sections,
+        )
