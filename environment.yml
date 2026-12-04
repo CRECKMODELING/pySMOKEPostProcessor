@@ -22,6 +22,7 @@ dependencies:
   - pydot>=1.4
   - graphviz>=0.16
   - scipy>=1.7
+  - seaborn>=0.11  # surfacereactions_utilities/deposition_plot.py
 
   # Development dependencies (optional)
   - pytest

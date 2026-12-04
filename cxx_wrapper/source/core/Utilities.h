@@ -52,5 +52,9 @@ void MergeBars(const std::vector<unsigned int>& total_indices,
                const std::vector<double>& total_peaks, std::vector<int>& indices,
                std::vector<double>& coefficients, std::vector<double>& peaks);
 
+// For more precise integration
+double TrapezoidWeight(const std::vector<double>& x, const unsigned int j,
+                       const unsigned int i_min, const unsigned int i_max);
+
 #include "Utilities.hpp"
 #endif  // UTILITIES_H

@@ -26,6 +26,8 @@ classes = {
 }
 
 pp = PostProcessor(kineticFolder, resultsFolder)
+# classes can also be a class-groups file (the same one ROPAByClass uses, exact subclass match), e.g.
+# pp.SootFluxByClass(classes=os.path.join("..", "data", "Soot-01", "rxn_class_groups-soot.txt"), pah_class=None)
 # pah_class=None: no class is moved to the BIN1-4 budget (default: LARGE_PAH_REACTIVITY).
 # region=(lower, upper) restricts profiles and integrals to part of the abscissa.
 res = pp.SootFluxByClass(classes=classes, min_section=5, pah_class=None)

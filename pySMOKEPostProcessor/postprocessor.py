@@ -692,6 +692,64 @@ class PostProcessor:
         )
         return {"graph": graph, "matrix": matrix}
 
+    def ROPAByClass(
+        self,
+        class_name: str,
+        ropa_type: str = "global",
+        rxn_classes_file: str = None,
+        rxns_sorted=None,
+        group_by: tuple = ("classtype",),
+        mode: str = "net",
+        basis: str = "mass",
+        n_bars: int = 15,
+        local_value: float = 0.0,
+        lower_value: float = 0.0,
+        upper_value: float = 0.0,
+        drop_unsorted: bool = False,
+        normalize: bool = False,
+        normalize_by_initial: str = None,
+        rate_unit: str = "1/s",
+        min_relative: float = 1e-6,
+    ) -> dict:
+        """ROPA of the species class ``class_name`` (``<SpeciesClasses>``), grouped by reaction class (class-groups
+        file). Gas kinetics. How it is computed: ``ropa_by_class.py``; global/region cost one GetReactionRates call,
+        whatever the size of the class.
+
+        Args:
+            class_name: species class, e.g. ``"SOOT-LIQUID-LIKE-PARTICLES"``.
+            ropa_type: ``"local"`` | ``"global"`` | ``"region"``, as in RateOfProductionAnalysis.
+            rxn_classes_file: class-groups file (``classtype`` blocks); needed unless ``rxns_sorted`` is given.
+            rxns_sorted: result of ``ropa_by_class.classify_reactions`` / ``script_utils.get_sortedrxns``; pass it
+                to classify the reactions once and reuse it across cases/classes/times.
+            group_by: columns to group the reactions by, from ``classtype`` (group of the groups file),
+                ``reactiontype`` (finest, the subclass), ``speciestype`` (main class, e.g. ``BIN-RSR``),
+                ``bimoltype``. Several columns give labels like ``"INCEPTION | BIN-M"``.
+            mode: ``"net"`` (one signed bar per group) or ``"split"`` (production and consumption bars per group).
+            basis: ``"mass"`` (kg/m3/s, default) or ``"mole"`` (sum of species kmol/m3/s).
+            n_bars: number of bars returned, largest |value| first (``table`` in the result keeps all groups).
+            local_value, lower_value, upper_value: as in RateOfProductionAnalysis (independent variable).
+            drop_unsorted: drop reactions whose group label contains ``UNSORTED`` (default: keep them).
+            normalize: divide by the total gross production of the class (bars become fractions of it).
+            normalize_by_initial: name of a reference species (e.g. ``"CH4"``): divide by its initial mass
+                concentration ``rho(0) * Y_ref(0)`` [kg/m3] (``basis="mole"``: kmol/m3), so the bars are in 1/s,
+                i.e. fraction of the initial reference mass converted per second (compares cases with different
+                fuel loading / pressure). Mutually exclusive with ``normalize``.
+            rate_unit: unit of the bars with ``normalize_by_initial``: ``"1/s"`` (default) or ``"%/ms"``.
+            min_relative: bars smaller than this fraction of the largest one are dropped (numerical zeros).
+
+        Returns:
+            dict with the keys ``plot_bars`` needs (``coefficients``, ``reaction_names``, ``reaction_indices``:
+            None) plus ``table`` (DataFrame: net / production / consumption per group), ``unit``, ``class_name``,
+            ``ropa_type``, ``basis``, ``mode``, ``n_species``, ``total_production``, ``total_consumption``,
+            ``unsorted_fraction`` (|flux| of UNSORTED reactions / total |flux|) and ``unlisted_reactiontypes``.
+            Plot it with ``plot_ropa_by_class`` (or ``plot_bars_multiSimulation`` for several results).
+        """
+        from .ropa_by_class import ropa_by_class  # imports script_utils, which imports this module
+
+        return ropa_by_class(self, class_name, ropa_type, rxn_classes_file, rxns_sorted, group_by, mode, basis,
+                             n_bars, local_value, lower_value, upper_value, drop_unsorted, normalize,
+                             normalize_by_initial, rate_unit, min_relative)
+
     def GetReactionRates(self, reaction_name: list = None, reaction_index: list = None, sum_rates: bool = False, heterogeneous_reactions = False):
         """Net rates of the given reactions at every output point [kmol/m3/s, kmol/m2/s for
         surface reactions].
@@ -1213,7 +1271,7 @@ class PostProcessor:
 
     def SootFluxByClass(
         self,
-        classes: dict = None,
+        classes=None,
         min_section: int = 5,
         region: tuple = None,
         pah_class: str = "LARGE_PAH_REACTIVITY",
@@ -1228,8 +1286,10 @@ class PostProcessor:
         budget instead and left out of the totals; "mass_PAH"/"C_PAH" are the BIN1-4 budgets of every reaction.
 
         Args:
-            classes: class name -> tuple of subclass-name prefixes, checked in order; a subclass matching
-                none goes to "Others". None = DEFAULT_SOOT_CLASSES (CRECK soot mechanisms).
+            classes: how SubClass labels become classes, either a class name -> tuple of subclass-name prefixes
+                dict (checked in order) or the path of a class-groups file (``classtype`` blocks listing reaction
+                types, exact match: the same file ROPAByClass uses). A subclass matching none goes to "Others".
+                None = DEFAULT_SOOT_CLASSES (CRECK soot mechanisms).
             min_section: first BIN section of the condensed phase.
             region: (lower, upper) in abscissa units, as in Output.xml: profiles and integrals are restricted
                 to those points. None = the whole domain.

@@ -203,3 +203,15 @@ def plot_bars_multiSimulation(data_list: list, ax_list: list = None, cols: int =
 
     return fig, new_ax_list
 
+
+
+def plot_ropa_by_class(result: dict, ax=None, title: str = None, font: float = None):
+    """plot_bars of a PostProcessor.ROPAByClass result (red = production, blue = consumption)."""
+    fig, ax = plot_bars(result, ax=ax, font=font)
+    ax.set_xlabel(result["unit"])
+    if title is None:
+        title = "{} ({}, {} basis, {})".format(
+            result["class_name"], result["ropa_type"], result["basis"], result["mode"]
+        )
+    ax.set_title(title)
+    return fig, ax

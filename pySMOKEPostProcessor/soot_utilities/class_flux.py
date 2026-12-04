@@ -13,6 +13,9 @@ import numpy as np
 import pandas as pd
 
 from ..pySMOKEPostProcessor import ReactionClass
+from ..species_budget import (
+    reactions_involving, stoichiometric_matrices, stoichiometric_weights, subclass_to_class, trapezoid_weights,
+)
 
 # class name -> subclass-name prefixes (checked in this order). CRECK soot mechanisms (2023+).
 DEFAULT_SOOT_CLASSES = {
@@ -52,7 +55,7 @@ class SootClassFlux:
         self.x, self.x_name, self.x_unit = x, x_name, x_unit
         self.reactions, self.rates, self.weights, self.in_total = reactions, rates, weights, in_total
         self.check, self.class_order, self.pah_class = check, class_order, pah_class
-        integral = _trapezoid_weights(x * _SI.get(_unit(x_name), (1.0,))[0]) @ rates
+        integral = trapezoid_weights(x * _SI.get(_unit(x_name), (1.0,))[0]) @ rates
         self.W = {k: pd.Series(integral * d, index=reactions.index) for k, d in weights.items()}
         self._codes = {}
         self._cache = {}
@@ -119,15 +122,6 @@ class SootClassFlux:
         return [c for c in self.class_order if c not in out and c not in exclude]
 
 
-def _trapezoid_weights(x):
-    """w such that w @ y is the trapezoidal integral of y over x (no temporaries the size of y)."""
-    w = np.zeros(len(x))
-    dx = np.diff(x)
-    w[:-1] += dx / 2
-    w[1:] += dx / 2
-    return w
-
-
 def _unit(x_name):
     m = re.search(r"\[(.*)\]", x_name)
     if m:
@@ -170,17 +164,19 @@ def soot_class_flux(pp, classes=None, min_section=5, region=None, pah_class=DEFA
     else:
         del g["fv"]
 
-    # reactions involving BINs and their stoichiometry
-    R, P = km.stoichiometricMatrixReactants().tocsr(), km.stoichiometricMatrixProducts().tocsr()
-    involved = np.zeros(ns)
-    involved[bins] = 1.0
-    rx = np.flatnonzero((abs(R) @ involved) + (abs(P) @ involved) > 0)
-    R, P = R[rx], P[rx]
+    # reactions involving BINs, their keys and classes
+    R_all, P_all = stoichiometric_matrices(km)
+    rx = reactions_involving(R_all, P_all, bins)
+    R, P = R_all[rx], P_all[rx]
     nu = P - R
     rc = ReactionClass()
     rc.setResults(pp.db)
     sub = np.array(rc.subClass(), dtype=object)[rx]
-    cls_of = {s: next((c for c, pre in classes.items() if s.startswith(tuple(pre))), OTHERS) for s in set(sub)}
+    # unmatched subclasses: "UNSORTED" with a class-groups file (as ROPAByClass labels them), else "Others"
+    unmatched = OTHERS
+    if isinstance(classes, str):
+        unmatched = "UNSORTED"
+    cls_of, order = subclass_to_class(classes, sub, unmatched)
     reactions = pd.DataFrame({"name": [km.reactionNameFromIndex(int(r)) for r in rx],
                               "key": _reaction_keys(R, P, km.speciesNames()),
                               "subclass": sub, "class": [cls_of[s] for s in sub]}, index=rx)
@@ -200,13 +196,14 @@ def soot_class_flux(pp, classes=None, min_section=5, region=None, pah_class=DEFA
     # d vectors: change of the budget per unit rate of each reaction
     weights, in_total, targets = {}, {}, {}
     for k, gk in g.items():
-        weights[k] = np.where(is_pah, nu @ (gk * heavy), nu @ (gk * cond))
+        on_heavy = stoichiometric_weights(nu, gk * heavy)
+        weights[k] = np.where(is_pah, on_heavy, stoichiometric_weights(nu, gk * cond))
         in_total[k], targets[k] = ~is_pah, gk * cond
-    for k in ("mass", "C"):
-        weights[k + "_PAH"] = nu @ (g[k] * heavy)
-        in_total[k + "_PAH"], targets[k + "_PAH"] = np.ones(len(rx), bool), g[k] * heavy
+        if k in ("mass", "C"):
+            weights[k + "_PAH"] = on_heavy
+            in_total[k + "_PAH"], targets[k + "_PAH"] = np.ones(len(rx), bool), gk * heavy
+    weights = {k: weights[k] for k in UNITS if k in weights}    # mass, C, fv, mass_PAH, C_PAH
 
-    order = list(classes) + [OTHERS]
     res = SootClassFlux(x, x_name, _SI.get(_unit(x_name), (1.0, _unit(x_name)))[1], reactions, q, weights,
                         in_total, {}, order, pah_class)
 

@@ -155,14 +155,12 @@ void ROPA::RunROPA(const unsigned int number_of_reactions, const unsigned int in
       }
     }
 
-    const double delta = data_->additional[0][index_max] - data_->additional[0][index_min];
-
     std::vector<double> global_production_coefficients;
     std::vector<double> global_destruction_coefficients;
     std::vector<unsigned int> global_production_reaction_indices;
     std::vector<unsigned int> global_destruction_reaction_indices;
 
-    for (unsigned int j = index_min; j < index_max - 1; j++) {
+    for (unsigned int j = index_min; j <= index_max; j++) {
       OpenSMOKE::ROPA_Data ropa;
       evaluate(j, ropa);
 
@@ -182,7 +180,17 @@ void ROPA::RunROPA(const unsigned int number_of_reactions, const unsigned int in
         global_destruction_reaction_indices = ropa.destruction_reaction_indices[index_of_species];
       }
 
-      const double dt = (data_->additional[0][j + 1] - data_->additional[0][j]) / delta;
+      // the lists are accumulated by position: they must be the same at every point
+      if (ropa.production_reaction_indices[index_of_species] !=
+              global_production_reaction_indices ||
+          ropa.destruction_reaction_indices[index_of_species] !=
+              global_destruction_reaction_indices) {
+        throw std::runtime_error(
+            "ROPA: the reactions producing/consuming the species differ between output "
+            "points");
+      }
+
+      const double dt = TrapezoidWeight(data_->additional[0], j, index_min, index_max);
       for (unsigned int k = 0; k < ropa.production_coefficients[index_of_species].size(); k++)
         global_production_coefficients[k] += dt * ropa.production_coefficients[index_of_species][k];
       for (unsigned int k = 0; k < ropa.destruction_coefficients[index_of_species].size(); k++)

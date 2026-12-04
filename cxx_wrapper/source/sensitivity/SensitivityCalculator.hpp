@@ -179,9 +179,6 @@ void SensitivityCalculator::Sensitivity_Analysis(const unsigned int number_of_re
       }
     }
 
-    const double delta =
-        data_->additional[0][index_max] - data_->additional[0][index_min];
-
     // Fill the reaction indices
     std::vector<unsigned int> total_indices(sensitivities->number_of_parameters());
     for (unsigned int j = 0; j < sensitivities->number_of_parameters(); j++)
@@ -194,11 +191,16 @@ void SensitivityCalculator::Sensitivity_Analysis(const unsigned int number_of_re
 
     for (unsigned int j = 0; j < sensitivities->number_of_parameters(); j++) {
       profile = sensitivities->NormalizedProfile(j, iLocalNormalization);
+      if (profile.size() <= index_max) {
+        throw std::runtime_error(
+            "Sensitivity_Analysis: the sensitivity profiles are shorter than the output");
+      }
 
       if (orderingType_ == "peak-values") {
         double max_value = -1.e100;
-        unsigned int max_index = 0;
-        for (unsigned int i = index_min; i < index_max; i++) {
+        unsigned int max_index = index_min;
+        // window [index_min, index_max], both ends included
+        for (unsigned int i = index_min; i <= index_max; i++) {
           if (fabs(profile[i]) > max_value) {
             max_value = fabs(profile[i]);
             max_index = i;
@@ -207,26 +209,27 @@ void SensitivityCalculator::Sensitivity_Analysis(const unsigned int number_of_re
         total_coefficients[j] = profile[max_index];
         total_peaks[j] = data_->additional[0][max_index];
       } else if (orderingType_ == "area") {
+        // trapezoidal average over [x[index_min], x[index_max]]
         double sum = 0;
-        for (unsigned int i = index_min; i < index_max - 1; i++)
-          sum += profile[i] * (data_->additional[0][i + 1] - data_->additional[0][i]);
-        total_coefficients[j] = sum / delta;
+        for (unsigned int i = index_min; i <= index_max; i++)
+          sum +=
+              profile[i] * TrapezoidWeight(data_->additional[0], i, index_min, index_max);
+        total_coefficients[j] = sum;
       } else if (orderingType_ == "absolute-area") {
         double sumPlus = 0;
         double sumMinus = 0;
-        for (unsigned int i = index_min; i < index_max - 1; i++) {
+        for (unsigned int i = index_min; i <= index_max; i++) {
+          const double w = TrapezoidWeight(data_->additional[0], i, index_min, index_max);
           if (profile[i] < 0.)
-            sumMinus -=
-                profile[i] * (data_->additional[0][i + 1] - data_->additional[0][i]);
+            sumMinus -= profile[i] * w;
           else
-            sumPlus +=
-                profile[i] * (data_->additional[0][i + 1] - data_->additional[0][i]);
+            sumPlus += profile[i] * w;
         }
 
         if (sumPlus > sumMinus)
-          total_coefficients[j] = (sumPlus + sumMinus) / delta;
+          total_coefficients[j] = sumPlus + sumMinus;
         else
-          total_coefficients[j] = -(sumPlus + sumMinus) / delta;
+          total_coefficients[j] = -(sumPlus + sumMinus);
       } else {
         throw std::invalid_argument(
             "Available ordering types are: peak-values | area | absolute-area");

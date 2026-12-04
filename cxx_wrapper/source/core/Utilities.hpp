@@ -152,3 +152,11 @@ void MergeBars(const std::vector<unsigned int>& total_indices,
   OpenSMOKE_Utilities::ReorderPairsOfVectors(tmp1, peaks);
   std::reverse(peaks.begin(), peaks.end());
 }
+
+double TrapezoidWeight(const std::vector<double>& x, const unsigned int j,
+                       const unsigned int i_min, const unsigned int i_max) {
+  double w = 0.;
+  if (j > i_min) w += x[j] - x[j - 1];
+  if (j < i_max) w += x[j + 1] - x[j];
+  return 0.5 * w / (x[i_max] - x[i_min]);
+}
