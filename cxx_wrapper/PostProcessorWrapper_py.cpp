@@ -167,8 +167,8 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::call_guard<py::gil_scoped_release>())
       .def("formationRates", &ROPA::formationRates,
            py::call_guard<py::gil_scoped_release>())
-      .def("reactionRates", &ROPA::reactionRates,
-           py::call_guard<py::gil_scoped_release>())
+      .def("reactionRates", &ROPA::reactionRates, byref)
+      .def("takeReactionRates", &ROPA::TakeReactionRates)
       .def("sumOfRates", &ROPA::sumOfRates, py::call_guard<py::gil_scoped_release>());
 
   py::class_<SensitivityCalculator>(m, "Sensitivity")

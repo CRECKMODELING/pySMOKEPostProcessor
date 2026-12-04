@@ -3,6 +3,7 @@ import pandas as pd
 
 from .graph_writer import GraphWriter
 from .soot_utilities.psd import compute_psd
+from .soot_utilities.class_flux import soot_class_flux
 from .pySMOKEPostProcessor import (
     ROPA,
     PostProcessorCore,
@@ -692,6 +693,12 @@ class PostProcessor:
         return {"graph": graph, "matrix": matrix}
 
     def GetReactionRates(self, reaction_name: list = None, reaction_index: list = None, sum_rates: bool = False, heterogeneous_reactions = False):
+        """Net rates of the given reactions at every output point [kmol/m3/s, kmol/m2/s for
+        surface reactions].
+
+        Returns a numpy array (reactions x points): one row per reaction, in the order given;
+        sum_rates=True gives a single row, the sum. Row i is ``rates[i]``; ``rates.T`` is
+        points x reactions (C-contiguous, no copy)."""
         if reaction_name is not None:
             if not heterogeneous_reactions: # If homogeneous, it will be false anyway
                 reaction_index = [self.km.reactionIndexFromName(name=i) for i in reaction_name]
@@ -700,14 +707,11 @@ class PostProcessor:
 
         widget = ROPA()
         widget.setResults(self.db)
-        widget.getReactionRates(reaction_index, sum_rates, heterogeneous_reactions)
+        widget.getReactionRates([int(i) for i in reaction_index], sum_rates, heterogeneous_reactions)
 
         if sum_rates:
-            reaction_rates = [widget.sumOfRates()]
-        else:
-            reaction_rates = widget.reactionRates()
-
-        return reaction_rates
+            return np.asarray(widget.sumOfRates())[None, :]
+        return widget.takeReactionRates()
 
     def GetFormationRates(
         self,
@@ -1206,3 +1210,35 @@ class PostProcessor:
             merge_tol=merge_tol,
             n_sections=n_sections,
         )
+
+    def SootFluxByClass(
+        self,
+        classes: dict = None,
+        min_section: int = 5,
+        region: tuple = None,
+        pah_class: str = "LARGE_PAH_REACTIVITY",
+    ):
+        """Condensed-phase (soot) budgets of every reaction involving soot BINs, grouped by reaction class.
+        Needs a <SootProperties> block; classes come from the SubClass labels of <ReactionClasses>
+        (``UNSORTED`` without one). Details in ``soot_utilities/class_flux.py``.
+
+        Each reaction r contributes w_r(x) = q_r(x) * sum_i nu_ir * g_i to a budget, the sum running over the
+        BINs with Bin_section >= min_section: g = MW ("mass", kg/m3/s), 12.011*nC ("C", kgC/m3/s),
+        MW/rho ("fv", 1/s). Reactions of `pah_class` are measured on the BIN1-4 (section < min_section)
+        budget instead and left out of the totals; "mass_PAH"/"C_PAH" are the BIN1-4 budgets of every reaction.
+
+        Args:
+            classes: class name -> tuple of subclass-name prefixes, checked in order; a subclass matching
+                none goes to "Others". None = DEFAULT_SOOT_CLASSES (CRECK soot mechanisms).
+            min_section: first BIN section of the condensed phase.
+            region: (lower, upper) in abscissa units, as in Output.xml: profiles and integrals are restricted
+                to those points. None = the whole domain.
+            pah_class: class measured on the BIN1-4 budget (None for none).
+
+        Returns:
+            SootClassFlux: reactions table, rates, per-budget weights and integrals (W), plus grouped()/
+            profile()/profiles() to sum them by class, subclass or reaction. For tables, reports and plots
+            of one or more runs see soot_utilities.class_flux (budget_table, report, summary) and
+            plotting_utilities.soot_flux_plots (plot_* and save_outputs).
+        """
+        return soot_class_flux(self, classes, min_section, region, pah_class)

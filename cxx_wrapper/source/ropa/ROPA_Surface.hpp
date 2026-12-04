@@ -205,18 +205,10 @@ void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_in
   }
 
   const unsigned int NR = data_->kineticsMapSurfaceXML->NumberOfReactions();
-  const unsigned int numberOfReactions = reaction_indices.size();
-  for (unsigned int k = 0; k < numberOfReactions; k++)
-    if (reaction_indices[k] >= NR)
-      throw std::out_of_range("ROPA::GetReactionRates: reaction index out of range: " +
-                              std::to_string(reaction_indices[k]));
+  PrepareReactionRates(reaction_indices, NR, sum_rates);
 
   // Calculate the reaction rates
   {
-    sumOfRates_.resize(data_->number_of_abscissas_);
-    reactionRates_.resize(numberOfReactions,
-                          std::vector<double>(data_->number_of_abscissas_, 1));
-
     const unsigned int NSG = data_->thermodynamicsMapSurfaceXML->number_of_gas_species();
     const unsigned int NSS = data_->thermodynamicsMapSurfaceXML->number_of_site_species();
     const unsigned int NSB = data_->thermodynamicsMapSurfaceXML->number_of_bulk_species();
@@ -252,7 +244,6 @@ void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_in
       const double cTot = P_Pa / PhysicalConstants::R_J_kmol / T;
       Product(cTot, x, &cGas);
 
-      OpenSMOKE::ROPA_Data ropa;
       // Calculates formations rates heterogeneous
       data_->kineticsMapSurfaceXML->SetTemperature(T);
       data_->kineticsMapSurfaceXML->SetPressure(P_Pa);
@@ -264,21 +255,9 @@ void ROPA::GetReactionRates_Surface(const std::vector<unsigned int>& reaction_in
                                                   data_->AreaOverVolume(idx));
       data_->kineticsMapSurfaceXML->GiveMeReactionRates(r.GetHandle());
 
-      if (sum_rates) {
-        double sum_rate = 0.;
-        for (unsigned int k = 0; k < numberOfReactions; k++) {
-          double multiplication_factor = 1;
-          const unsigned int j = reaction_indices[k] + 1;
-          sum_rate += multiplication_factor * r[j];
-        }
-        sumOfRates_[idx] = sum_rate;
-      } else {
-        for (unsigned int k = 0; k < numberOfReactions; k++) {
-          double multiplication_factor = 1;
-          const unsigned int j = reaction_indices[k] + 1;
-          reactionRates_[k][idx] = r[j];
-        }
-      }
+      // OpenSMOKEVectorDouble is 1-based
+      StoreReactionRates(reaction_indices, idx, sum_rates,
+                         [&](const unsigned int j) { return r[j + 1]; });
     }
   }
 }

@@ -38,6 +38,8 @@
 #ifndef ROPA_H
 #define ROPA_H
 
+#include <Eigen/Dense> // For np.array compatibility
+
 #include "core/PostProcessorCore.h"
 #include "core/Utilities.h"
 
@@ -112,11 +114,22 @@ class ROPA {
 
   inline const std::vector<double>& formationRates() const { return formationRates_; };
 
-  inline const std::vector<std::vector<double>>& reactionRates() const { return reactionRates_; };
+  inline const Eigen::MatrixXd& reactionRates() const { return reactionRates_; };
+
+  inline Eigen::MatrixXd TakeReactionRates() { return std::move(reactionRates_); };
 
   inline const std::vector<double>& sumOfRates() const { return sumOfRates_; };
 
  protected:
+  // Sizes the outputs of GetReactionRates (zeroed)
+  void PrepareReactionRates(const std::vector<unsigned int>& reaction_indices,
+                            const unsigned int number_of_reactions, const bool sum_rates);
+
+  // Stores the rates of output point `point`; rate(j) = rate of reaction j (0-based).
+  template <class Rate>
+  void StoreReactionRates(const std::vector<unsigned int>& reaction_indices,
+                          const unsigned int point, const bool sum_rates, Rate&& rate);
+
   // ROPA on heterogeneous kinetics belongs to the same class, but is implemented
   // in different files (ROPA_Surface and ROPA_Condensed) to maintain clarity.
   // Calls to ROPA when heterogeneous_reactions=true are redirected.
@@ -177,7 +190,7 @@ class ROPA {
   std::vector<double> computedLabel_;
 
   std::vector<double> formationRates_;
-  std::vector<std::vector<double>> reactionRates_;
+  Eigen::MatrixXd reactionRates_;
   std::vector<double> sumOfRates_;
 };
 

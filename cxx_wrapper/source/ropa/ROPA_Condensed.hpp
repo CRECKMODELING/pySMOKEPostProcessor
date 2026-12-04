@@ -171,44 +171,24 @@ void ROPA::RateOfProductionAnalysis_Liquid(const unsigned int number_of_reaction
   RunROPA(number_of_reactions, index_of_species, evaluate);
 }
 
-template <class Thermo, class Kinetics>
-static void CondensedReactionRates(const PostProcessorCore& data, Thermo& thermo,
-                                   Kinetics& kinetics,
-                                   const std::vector<unsigned int>& reaction_indices,
-                                   const bool sum_rates,
-                                   std::vector<double>& sum_of_rates,
-                                   std::vector<std::vector<double>>& reaction_rates) {
-  const unsigned int n = static_cast<unsigned int>(reaction_indices.size());
-  sum_of_rates.assign(data.number_of_abscissas_, 0.);
-  reaction_rates.assign(n, std::vector<double>(data.number_of_abscissas_, 0.));
-
-  for (unsigned int k = 0; k < n; k++)
-    if (reaction_indices[k] >= kinetics.NumberOfReactions())
-      throw std::invalid_argument("Reaction index out of range: " +
-                                  std::to_string(reaction_indices[k]));
-
-  for (int i = 0; i < data.number_of_abscissas_; i++) {
-    EvaluateCondensedKinetics(data, thermo, kinetics, i);
-    const std::vector<double>& r = kinetics.GiveMeReactionRates();  // 0-based, kmol/m3/s
-    if (sum_rates) {
-      for (unsigned int k = 0; k < n; k++) sum_of_rates[i] += r[reaction_indices[k]];
-    } else {
-      for (unsigned int k = 0; k < n; k++) reaction_rates[k][i] = r[reaction_indices[k]];
-    }
-  }
-}
-
 void ROPA::GetReactionRates_Liquid(const std::vector<unsigned int>& reaction_indices,
                                    const bool sum_rates) {
   RequireCondensed(data_, "GetReactionRates");
+  auto run = [&](auto& thermo, auto& kinetics) {
+    PrepareReactionRates(reaction_indices, kinetics.NumberOfReactions(), sum_rates);
+    for (int i = 0; i < data_->number_of_abscissas_; i++) {
+      EvaluateCondensedKinetics(*data_, thermo, kinetics, i);
+      const std::vector<double>& r =
+          kinetics.GiveMeReactionRates();  // 0-based, kmol/m3/s
+      StoreReactionRates(reaction_indices, i, sum_rates,
+                         [&](const unsigned int j) { return r[j]; });
+    }
+  };
   if (data_->phase2Kind() == Phase2Kind::Liquid) {
-    CondensedReactionRates(*data_, *data_->thermodynamicsMapLiquidXML,
-                           *data_->kineticsMapLiquidXML, reaction_indices, sum_rates,
-                           sumOfRates_, reactionRates_);
+    run(*data_->thermodynamicsMapLiquidXML, *data_->kineticsMapLiquidXML);
   } else {
-    CondensedReactionRates(*data_, *data_->kinetics_solid_->thermodynamicsMap(),
-                           *data_->kinetics_solid_->kineticsMap(), reaction_indices,
-                           sum_rates, sumOfRates_, reactionRates_);
+    run(*data_->kinetics_solid_->thermodynamicsMap(),
+        *data_->kinetics_solid_->kineticsMap());
   }
 }
 

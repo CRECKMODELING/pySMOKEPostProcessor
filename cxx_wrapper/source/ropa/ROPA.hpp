@@ -383,12 +383,9 @@ void ROPA::GetReactionRates(std::vector<unsigned int> reaction_indices,
     }
     return;
   }
-  unsigned int numberOfReactions = reaction_indices.size();
-  // Calculate the reaction rates
+  PrepareReactionRates(reaction_indices, data_->kineticsMapXML->NumberOfReactions(),
+                       sum_rates);
   {
-    sumOfRates_.resize(data_->number_of_abscissas_);
-    reactionRates_.resize(numberOfReactions, std::vector<double>(data_->number_of_abscissas_, 1));
-
     OpenSMOKE::OpenSMOKEVectorDouble x(data_->thermodynamicsMapXML->NumberOfSpecies());
     OpenSMOKE::OpenSMOKEVectorDouble omega(data_->thermodynamicsMapXML->NumberOfSpecies());
     OpenSMOKE::OpenSMOKEVectorDouble c(data_->thermodynamicsMapXML->NumberOfSpecies());
@@ -416,30 +413,42 @@ void ROPA::GetReactionRates(std::vector<unsigned int> reaction_indices,
       data_->thermodynamicsMapXML->SetTemperature(T);
       data_->thermodynamicsMapXML->SetPressure(P_Pa);
 
-      // data_->kineticsMapXML->KineticConstants();
       data_->kineticsMapXML->ReactionRates(c.GetHandle());
       data_->kineticsMapXML->GiveMeReactionRates(r.GetHandle());
 
-      if (sum_rates) {
-        double sum_rate = 0.;
-        for (unsigned int k = 0; k < numberOfReactions; k++) {
-          double multiplication_factor = 1;
-          // data_->isReactantProduct(reaction_indices[k], multiplication_factor);
-          const unsigned int j = reaction_indices[k] + 1;
-          sum_rate += multiplication_factor * r[j];
-        }
-        sumOfRates_[i] = sum_rate;
-      } else {
-        for (unsigned int k = 0; k < numberOfReactions; k++) {
-          double multiplication_factor = 1;
-          // data_->isReactantProduct(reaction_indices[k], multiplication_factor);
-          const unsigned int j = reaction_indices[k] + 1;
-          // reactionRates_[k][i] = multiplication_factor * r[j];
-          reactionRates_[k][i] = r[j];
-        }
-      }
+      // OpenSMOKEVectorDouble is 1-based
+      StoreReactionRates(reaction_indices, i, sum_rates,
+                         [&](const unsigned int j) { return r[j + 1]; });
     }
   }
+}
+
+void ROPA::PrepareReactionRates(const std::vector<unsigned int>& reaction_indices,
+                                const unsigned int number_of_reactions,
+                                const bool sum_rates) {
+  for (const unsigned int j : reaction_indices)
+    if (j >= number_of_reactions)
+      throw std::out_of_range("ROPA::GetReactionRates: reaction index out of range: " +
+                              std::to_string(j));
+  sumOfRates_.assign(data_->number_of_abscissas_, 0.);
+  if (sum_rates) {
+    reactionRates_.resize(0, 0);
+  } else {
+    reactionRates_.setZero(reaction_indices.size(), data_->number_of_abscissas_);
+  }
+}
+
+template <class Rate>
+void ROPA::StoreReactionRates(const std::vector<unsigned int>& reaction_indices,
+                              const unsigned int point, const bool sum_rates,
+                              Rate&& rate) {
+  double sum = 0.;
+  for (std::size_t k = 0; k < reaction_indices.size(); k++) {
+    const double rk = rate(reaction_indices[k]);
+    sum += rk;
+    if (!sum_rates) reactionRates_(k, point) = rk;
+  }
+  sumOfRates_[point] = sum;
 }
 
 void ROPA::GetFormationRates(std::string specie, std::string units, std::string type,
