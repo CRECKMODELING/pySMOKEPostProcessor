@@ -99,7 +99,7 @@ include(cmake/external/Eigen3.cmake)
 include(cmake/external/pybind11.cmake)
 
 # -----------------------------------------------------------------------------
-# Fetch OpenSMOKEpp v0.22
+# Fetch OpenSMOKEpp v0.25
 include(cmake/external/OpenSMOKEpp.cmake)
 
 # -----------------------------------------------------------------------------

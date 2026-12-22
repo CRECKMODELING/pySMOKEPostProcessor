@@ -72,6 +72,10 @@ class ReactionClass {
   inline const std::vector<std::string>& mainClass() const { return main_class_; }
   inline const std::vector<std::string>& subClass() const { return sub_class_; }
 
+  // Per reaction (0-based): id of its duplicate/reversible-pair group (same id = same
+  // physical reaction written more than once), the grouping MergeDuplicates works on.
+  inline const std::vector<int>& mergeGroup() const { return merge_group_; }
+
   // Merges one or more species' ROPA (reaction_index, coefficient) pairs
   // dealing with fw/bw reactions
   //

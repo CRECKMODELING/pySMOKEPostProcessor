@@ -39,6 +39,8 @@
 #ifndef SENSITIVITYCALCULATOR_H
 #define SENSITIVITYCALCULATOR_H
 
+#include <Eigen/Dense>
+
 #include "SensitivityDataReader.h"
 #include "core/PostProcessorCore.h"
 
@@ -68,7 +70,31 @@ class SensitivityCalculator {
 
   void Prepare(Phase2Kind phase = Phase2Kind::None);
 
+  // Rows of a profile matrix: parameters (NormalizedProfiles) or any combination of them,
+  // e.g. reaction classes (sums of member rows, see ReduceProfiles).
+  using ProfileMatrix =
+      Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+
+  // = ReduceProfiles(NormalizedProfiles(), number_of_reactions)
   void Sensitivity_Analysis(const unsigned int number_of_reactions);
+
+  // Normalised profile of every parameter (parameters x output points), after
+  // ReadSensitivityCoefficients.
+  ProfileMatrix NormalizedProfiles() const;
+
+  // True when the target file holds one steady-state sensitivity (end of the run) instead
+  // of a profile along Output.xml: profiles then have a single point (the last one).
+  bool SteadyState() const { return sensitivities->steady_state(); }
+
+  // 0-based reaction of each parameter (falloff/CABR k_inf parameters -> their reaction).
+  const std::vector<unsigned int>& parameterReaction() const;
+
+  // Window reduction (local value | peak | area | absolute-area over global/region) of
+  // every row, ordered by |value|: reactions() = 0-based row indices of the first
+  // number_of_items rows, sensitivityCoefficients() = their values. The reduction is
+  // applied to each row as given, so a class is reduced after summing its members.
+  void ReduceProfiles(const Eigen::Ref<const ProfileMatrix>& profiles,
+                      const unsigned int number_of_items);
 
   void ReadSensitivityCoefficients();
 

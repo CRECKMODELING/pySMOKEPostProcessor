@@ -91,6 +91,17 @@ class SensitivityDataReader {
 
   unsigned int number_of_parameters() const { return number_of_parameters_; }
 
+  // Points of the coefficient profiles: the Output.xml length, or 1 for a steady-state
+  // file (one sensitivity at the end of the run, see ReadFromChildFile).
+  unsigned int number_of_points() const { return number_of_points_; }
+  bool steady_state() const { return steady_state_; }
+
+  // 0-based reaction (of the phase read) each parameter j refers to: j itself for j < NR,
+  // the falloff/CABR reaction of the k_inf parameters j >= NR (gas only).
+  const std::vector<unsigned int> &parameter_reaction() const {
+    return parameter_reaction_;
+  }
+
  protected:
   PostProcessorCore *data_;
   Phase2Kind phase_;
@@ -98,6 +109,8 @@ class SensitivityDataReader {
   unsigned int number_of_variables_;
   unsigned int number_of_parameters_;
   unsigned int number_of_points_;
+  unsigned int file_points_ = 0;  // <points> of the parent file (rows of each child file)
+  bool steady_state_ = false;
   unsigned int number_of_species_;
   std::vector<unsigned int> local_index_;
   std::vector<unsigned int> global_index_;
@@ -109,6 +122,7 @@ class SensitivityDataReader {
   unsigned int current_local_index_;
 
   std::vector<std::string> string_list_reactions_;
+  std::vector<unsigned int> parameter_reaction_;
   std::vector<unsigned int> current_coarse_index_;
 };
 

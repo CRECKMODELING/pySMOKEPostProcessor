@@ -40,6 +40,8 @@
 #include <Eigen/Sparse>
 #include <unordered_map>
 
+#include "Utilities.h"
+
 // Reader for the file Output.xml: T/P/MW/species profiles, <additional>
 // columns, and species profiles.
 // ReadOutput/Prepare/PrepareHeterogeneous never touch anything from the
@@ -47,7 +49,7 @@
 // PostProcessors may be built using Output.xml only if profiles are the
 // required variable. It is recommended to build with kinetics anyway.
 // A mechanism has gas + at most one heterogeneous phase kinetics,
-// OpenSMOKE (v0.24) gives an error at mechanism compilation time
+// OpenSMOKE (v0.25) gives an error at mechanism compilation time
 // if two heterogeneous phases are selected.
 // LoadKinetics auto-detects this by which kinetics file is present 
 // (kinetics.surface.xml / kinetics.liquid.xml / kinetics.solid.xml)
@@ -106,7 +108,9 @@ class OutputReader {
   int SpeciesIndexFromName(const std::string& name) const;
 
   // Returns (independent_variable, profile) for one species. basis is "mass" or "mole"
-  // for mass fractions or mole fractions.
+  // for mass fractions or mole fractions of gas species. Surface layout: site species
+  // give their site fraction and bulk species their mass per unit area [kg/m2], whatever
+  // basis.
   std::pair<std::vector<double>, std::vector<double>> GetSpeciesProfile(
       const std::string& name, const std::string& basis) const;
 

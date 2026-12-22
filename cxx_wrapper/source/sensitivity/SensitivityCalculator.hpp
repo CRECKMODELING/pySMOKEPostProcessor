@@ -40,6 +40,7 @@
 SensitivityCalculator::SensitivityCalculator() {
   sensitivityType_ = "global";
   normalizationType_ = "local";
+  iLocalNormalization = true;
   orderingType_ = "peak-values";
   target_ = "";
 
@@ -70,9 +71,8 @@ void SensitivityCalculator::SetNormalizationType(std::string normalizationType) 
   }
 
   normalizationType_ = normalizationType;
-  if (normalizationType_ == "local") {
-    iLocalNormalization = true;
-  }
+  // both ways: a widget switched from "local" back to "max-value" must not stay local
+  iLocalNormalization = (normalizationType_ == "local");
 }
 
 void SensitivityCalculator::SetSensitivityType(std::string sensitivityType) {
@@ -121,57 +121,91 @@ void SensitivityCalculator::Prepare(Phase2Kind phase) {
 }
 
 void SensitivityCalculator::Sensitivity_Analysis(const unsigned int number_of_reactions) {
+  ReduceProfiles(NormalizedProfiles(), number_of_reactions);
+}
+
+SensitivityCalculator::ProfileMatrix SensitivityCalculator::NormalizedProfiles() const {
+  const unsigned int n_parameters = sensitivities->number_of_parameters();
+  const unsigned int n_points = sensitivities->number_of_points();
+  ProfileMatrix profiles(n_parameters, n_points);
+  for (unsigned int j = 0; j < n_parameters; j++) {
+    const std::vector<double> profile =
+        sensitivities->NormalizedProfile(j, iLocalNormalization);
+    if (profile.size() != n_points) {
+      throw std::runtime_error(
+          "NormalizedProfiles: the sensitivity profiles do not match the output length");
+    }
+    for (unsigned int i = 0; i < profile.size(); i++) profiles(j, i) = profile[i];
+  }
+  return profiles;
+}
+
+const std::vector<unsigned int>& SensitivityCalculator::parameterReaction() const {
+  return sensitivities->parameter_reaction();
+}
+
+void SensitivityCalculator::ReduceProfiles(
+    const Eigen::Ref<const ProfileMatrix>& profiles, const unsigned int number_of_items) {
+  const unsigned int n_points = sensitivities->number_of_points();
+  if (profiles.cols() != static_cast<Eigen::Index>(n_points)) {
+    throw std::invalid_argument("ReduceProfiles: the profiles have " +
+                                std::to_string(profiles.cols()) + " points, expected " +
+                                std::to_string(n_points));
+  }
+  if (!profiles.allFinite()) {
+    throw std::invalid_argument(
+        "ReduceProfiles: non-finite (NaN/inf) sensitivity values");
+  }
+  const unsigned int n_items = static_cast<unsigned int>(profiles.rows());
+  const std::vector<double>& x = data_->additional[0];
+
+  // Item indices are 1-based for MergeBars, returned 0-based
+  std::vector<unsigned int> total_indices(n_items);
+  for (unsigned int j = 0; j < n_items; j++) total_indices[j] = j + 1;
+
   std::vector<int> indices;
   std::vector<double> coefficients;
 
-  if (sensitivityType_ == "local") {
+  if (sensitivities->steady_state()) {
+    // one steady-state value per row: every sensitivity/ordering type gives that value
+    std::vector<double> total_coefficients(n_items);
+    for (unsigned int j = 0; j < n_items; j++) total_coefficients[j] = profiles(j, 0);
+
+    MergeBars(total_indices, total_coefficients, indices, coefficients);
+  } else if (sensitivityType_ == "local") {
     // Find the point index
     unsigned int index = 0;
-    for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
-      if (data_->additional[0][j] >= localValue_) {
+    for (unsigned int j = 0; j < n_points; j++) {
+      if (x[j] >= localValue_) {
         index = j;
         break;
       }
     }
 
-    // Fill the reaction indices
-    std::vector<unsigned int> total_indices(sensitivities->number_of_parameters());
-    for (unsigned int j = 0; j < sensitivities->number_of_parameters(); j++)
-      total_indices[j] = j + 1;
+    std::vector<double> total_coefficients(n_items);
+    for (unsigned int j = 0; j < n_items; j++) total_coefficients[j] = profiles(j, index);
 
-    // Evaluates the coefficients
-    std::vector<double> total_coefficients(sensitivities->number_of_parameters());
-    for (unsigned int j = 0; j < sensitivities->number_of_parameters(); j++)
-      total_coefficients[j] =
-          sensitivities->NormalizedProfile(j, iLocalNormalization, index);
-
-    // Reorder the coefficients
     MergeBars(total_indices, total_coefficients, indices, coefficients);
-
-    // Fill the vector containing the reaction strings
-    std::vector<std::string> reaction_names(indices.size());
-    for (unsigned int i = 0; i < indices.size(); i++)
-      reaction_names[i] = sensitivities->string_list_reactions()[indices[i] - 1];
   } else {
     unsigned int index_min = 0;
-    unsigned int index_max = data_->number_of_abscissas_ - 1;
+    unsigned int index_max = n_points - 1;
     if (sensitivityType_ == "region") {
-      for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
-        if (data_->additional[0][j] >= lowerBound_) {
+      for (unsigned int j = 0; j < n_points; j++) {
+        if (x[j] >= lowerBound_) {
           index_min = j;
           break;
         }
       }
 
-      for (unsigned int j = index_min; j < data_->number_of_abscissas_; j++) {
-        if (data_->additional[0][j] >= upperBound_) {
+      for (unsigned int j = index_min; j < n_points; j++) {
+        if (x[j] >= upperBound_) {
           index_max = j;
           break;
         }
       }
 
       if (index_min == index_max) {
-        if (index_max == data_->number_of_abscissas_ - 1) {
+        if (index_max == n_points - 1) {
           index_min = index_max - 1;
         } else {
           index_max = index_min + 1;
@@ -179,51 +213,37 @@ void SensitivityCalculator::Sensitivity_Analysis(const unsigned int number_of_re
       }
     }
 
-    // Fill the reaction indices
-    std::vector<unsigned int> total_indices(sensitivities->number_of_parameters());
-    for (unsigned int j = 0; j < sensitivities->number_of_parameters(); j++)
-      total_indices[j] = j + 1;
+    std::vector<double> total_coefficients(n_items);
+    std::vector<double> total_peaks(n_items);
 
-    // Evaluates the coefficients
-    std::vector<double> total_coefficients(sensitivities->number_of_parameters());
-    std::vector<double> total_peaks(sensitivities->number_of_parameters());
-    std::vector<double> profile(data_->number_of_abscissas_);
-
-    for (unsigned int j = 0; j < sensitivities->number_of_parameters(); j++) {
-      profile = sensitivities->NormalizedProfile(j, iLocalNormalization);
-      if (profile.size() <= index_max) {
-        throw std::runtime_error(
-            "Sensitivity_Analysis: the sensitivity profiles are shorter than the output");
-      }
-
+    for (unsigned int j = 0; j < n_items; j++) {
       if (orderingType_ == "peak-values") {
         double max_value = -1.e100;
         unsigned int max_index = index_min;
         // window [index_min, index_max], both ends included
         for (unsigned int i = index_min; i <= index_max; i++) {
-          if (fabs(profile[i]) > max_value) {
-            max_value = fabs(profile[i]);
+          if (fabs(profiles(j, i)) > max_value) {
+            max_value = fabs(profiles(j, i));
             max_index = i;
           }
         }
-        total_coefficients[j] = profile[max_index];
-        total_peaks[j] = data_->additional[0][max_index];
+        total_coefficients[j] = profiles(j, max_index);
+        total_peaks[j] = x[max_index];
       } else if (orderingType_ == "area") {
         // trapezoidal average over [x[index_min], x[index_max]]
         double sum = 0;
         for (unsigned int i = index_min; i <= index_max; i++)
-          sum +=
-              profile[i] * TrapezoidWeight(data_->additional[0], i, index_min, index_max);
+          sum += profiles(j, i) * TrapezoidWeight(x, i, index_min, index_max);
         total_coefficients[j] = sum;
       } else if (orderingType_ == "absolute-area") {
         double sumPlus = 0;
         double sumMinus = 0;
         for (unsigned int i = index_min; i <= index_max; i++) {
-          const double w = TrapezoidWeight(data_->additional[0], i, index_min, index_max);
-          if (profile[i] < 0.)
-            sumMinus -= profile[i] * w;
+          const double w = TrapezoidWeight(x, i, index_min, index_max);
+          if (profiles(j, i) < 0.)
+            sumMinus -= profiles(j, i) * w;
           else
-            sumPlus += profile[i] * w;
+            sumPlus += profiles(j, i) * w;
         }
 
         if (sumPlus > sumMinus)
@@ -244,18 +264,13 @@ void SensitivityCalculator::Sensitivity_Analysis(const unsigned int number_of_re
                 peaks);
     else
       MergeBars(total_indices, total_coefficients, indices, coefficients);
-
-    // Fill the vector containing the reaction strings
-    std::vector<std::string> reaction_names(indices.size());
-    for (unsigned int i = 0; i < indices.size(); i++)
-      reaction_names[i] = sensitivities->string_list_reactions()[indices[i] - 1];
   }
 
-  // indices it's 1-based since we have to postprocess here it is returned 0-based
-  sensitivity_coefficients_.resize(
-      std::min<int>(number_of_reactions, coefficients.size()));
-  reactions_.resize(std::min<int>(number_of_reactions, coefficients.size()));
-  for (int i = 0; i < std::min<int>(number_of_reactions, coefficients.size()); i++) {
+  // MergeBars indices are 1-based, returned 0-based
+  const unsigned int n_out = std::min<unsigned int>(number_of_items, coefficients.size());
+  sensitivity_coefficients_.resize(n_out);
+  reactions_.resize(n_out);
+  for (unsigned int i = 0; i < n_out; i++) {
     sensitivity_coefficients_[i] = coefficients[i];
     reactions_[i] = indices[i] - 1;
   }

@@ -56,5 +56,9 @@ void MergeBars(const std::vector<unsigned int>& total_indices,
 double TrapezoidWeight(const std::vector<double>& x, const unsigned int j,
                        const unsigned int i_min, const unsigned int i_max);
 
+// Next number of a numeric XML block. Use it instead of `stream >> value`, which on macOS
+// fails on values below ~2e-308 and then leaves all the following ones at 0.
+double ReadDouble(std::istream& stream);
+
 #include "Utilities.hpp"
 #endif  // UTILITIES_H

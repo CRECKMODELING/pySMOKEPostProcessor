@@ -156,7 +156,9 @@ class PostProcessor:
         flames, and it depends on input setup for plug flow reactors (@Length vs @ResidenceTime)
 
         Args:
-            name: species name.
+            name: species name. Surface outputs also accept site species (site fraction [-]) and
+                bulk species (mass per unit area [kg/m2], as in <bulk-masses>); 
+                `basis` does not apply to them.
             basis: "mass" or "mole".
             as_dataframe: return a single-column DataFrame indexed by the
                 independent variable instead of the (x, y) tuple.
@@ -386,7 +388,9 @@ class PostProcessor:
         Sensitivity analysis on the Sensitivities*.xml files of the Output folder.
 
         heterogeneous_sensitivity: use the phase-2 reactions (surface, liquid or solid,
-            whichever kinetics is loaded) instead of the gas ones. For liquid/solid the
+            whichever kinetics is loaded) instead of the gas ones.
+            Steady-state files (one sensitivity at the end of the run, e.g. the gas-phase
+            sensitivities of a SurfacePSR) give that single value whatever sensitivity_type. For liquid/solid the
             coefficients refer to mass_i/m0 of the target (see getMassProfile) and the
             parameters are the reactions of kinetics.{liquid,solid}.xml.
         """
@@ -402,6 +406,8 @@ class PostProcessor:
         widget.setUpperBound(upper_value)
         widget.prepare(self._sensitivity_phase(heterogeneous_sensitivity))
         widget.readSensitivityCoefficients()
+        from .sensitivity_by_class import warn_steady_state
+        warn_steady_state(widget, target, sensitivity_type)
         widget.sensitivityAnalysis(number_of_reactions)
 
         reaction_indices = widget.reactions()
@@ -793,6 +799,14 @@ class PostProcessor:
         reaction_index: int = None,
         heterogeneous_sensitivity: bool = False,
     ):
+        """
+        Normalized sensitivity profile of `target` to one reaction, over the whole abscissa.
+
+        reaction_index: 0-based, the same convention as the "reaction_indices" returned by
+            SensitivityAnalysis and as kinmap.reactionIndexFromName. The "R<n>" number in
+            the reaction names is OpenSMOKE's 1-based numbering (R42 -> index 41).
+        reaction_name: alternative to reaction_index.
+        """
         if reaction_name is not None:
             kinmap = self.kmhet if heterogeneous_sensitivity else self.km
             reaction_index = kinmap.reactionIndexFromName(name=reaction_name)
@@ -812,6 +826,60 @@ class PostProcessor:
         sensitivity_coefficients = widget.sensitivityCoefficients()
 
         return sensitivity_coefficients
+
+    def SensitivityAnalysisByClass(
+        self,
+        target: str,
+        sensitivity_type: str = "global",
+        ordering_type: str = "peak-values",
+        normalization_type: str = "max-value",
+        local_value: float = 0,
+        lower_value: float = 0,
+        upper_value: float = 0,
+        heterogeneous_sensitivity: bool = False,
+        group_by: tuple = ("speciestype", "reactiontype"),
+        rxn_classes_file: str = None,
+        reaction_groups: dict = None,
+        unsorted: str = "single",
+        merge_duplicates: bool = True,
+        n_bars: int = 10,
+        n_members: int = 3,
+    ) -> dict:
+        """Sensitivity of `target` to whole reaction classes (every reaction of a class scaled by one common
+        factor) instead of single reactions. How it is computed: ``sensitivity_by_class.py``.
+
+        The class sensitivity is the sum of the members' normalised profiles, reduced afterwards with the same
+        sensitivity/ordering/normalization types and the same code as SensitivityAnalysis (same meaning of
+        "max-value": the target's own max|y|). Targets: as SensitivityAnalysis, plus, on surface runs,
+        ``Gamma-<phase>`` (site density) and ``massGas`` (no gas-mass profile in Output.xml: normalised by the
+        largest single-parameter |dm/dlnA|, whatever normalization_type).
+
+        Args:
+            heterogeneous_sensitivity: classes of the surface mechanism (kinetics.surface.xml) instead of gas.
+            group_by: label columns, as in ROPAByClass: ``speciestype`` (MainClass), ``reactiontype``
+                (SubClass), ``classtype`` (group of the SubClass in ``rxn_classes_file``). Default: the pair
+                MainClass | SubClass, e.g. ``"CSP-M | BONDFISSION_CH"``.
+            rxn_classes_file: class-groups file, needed for ``classtype``.
+            reaction_groups: dict 0-based reaction index -> label, replacing the mechanism's labels (reactions
+                not in it are unclassified).
+            unsorted: unclassified reactions: ``"single"`` (each its own bar, named after the reaction),
+                ``"group"`` (one UNSORTED bar) or ``"drop"``.
+            merge_duplicates: an unlabelled reverse/duplicate declaration of a labelled reaction joins that
+                reaction's class (class-ROPA representative rule); reactions with their own label never move.
+            n_bars: number of bars returned, largest |value| first.
+            n_members: number of members listed per bar in ``top_members``.
+
+        Returns:
+            dict with the plot_bars keys (``coefficients``, ``reaction_names`` = bar labels,
+            ``reaction_indices``: None) plus ``is_class``, ``class_members`` (0-based reaction indices),
+            ``n_reactions``, ``top_members`` ([(reaction name, own coefficient), ...] per bar, largest first),
+            ``profiles`` (normalised S(x) of each bar, bars x points) and ``x`` (independent variable).
+        """
+        from .sensitivity_by_class import class_sensitivity
+
+        return class_sensitivity(self, target, sensitivity_type, ordering_type, normalization_type, local_value,
+                                 lower_value, upper_value, heterogeneous_sensitivity, group_by, rxn_classes_file,
+                                 reaction_groups, unsorted, merge_duplicates, n_bars, n_members)
 
     def convert_tomass(self, ropa_coefficients: list, species: str) -> list:
         """
@@ -844,6 +912,8 @@ class PostProcessor:
             rrsum[label] = _trapz(y=rr[label], x=xaxis)
 
         # check cumulative contribution and filter based on threshold
+        if (rrsum == 0).all():
+            return pd.DataFrame(index=xaxis)
         rrsum /= np.sum(abs(rrsum))  # abs?
         filteredlabels = list(rrsum[abs(rrsum) > threshold].index)
         filtered_rr = [rr[key] for key in filteredlabels]
@@ -949,6 +1019,8 @@ class PostProcessor:
         # drop indexes of bw rxn
         rrsum = rrsum.drop(labels=rrdel)
         # check cumulative contribution and delete based on threshold
+        if (rrsum == 0).all():
+            return pd.DataFrame(index=xaxis)
         rrsum /= np.sum(abs(rrsum))  # abs?
         filteredidxs = list(rrsum[abs(rrsum) > threshold].index)
         filtered_rr = [rr[key] for key in filteredidxs]

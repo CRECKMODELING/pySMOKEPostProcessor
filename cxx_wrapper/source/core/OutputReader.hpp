@@ -198,10 +198,7 @@ void OutputReader::PrepareCondensed() {
   stream.str(xml_main_input.get<std::string>("opensmoke.mass"));
   std::vector<std::vector<double>> mass(ns, std::vector<double>(number_of_abscissas_, 0.));
   for (int i = 0; i < number_of_abscissas_; i++)
-    for (unsigned int j = 0; j < ns; j++) {
-      if (!(stream >> mass[j][i]))
-        throw std::invalid_argument("Corrupted xml file: the <mass> block is shorter than profiles-size");
-    }
+    for (unsigned int j = 0; j < ns; j++) mass[j][i] = ReadDouble(stream);
 
   // m0 = initial liquid mass, i.e. the first point's sum over the liquid species (the
   // columns whose <profiles> fraction is non-zero; gas columns are written as 0 there).
@@ -355,9 +352,10 @@ void OutputReader::Prepare(const std::string& species_tag) {
       stream.str(xml_main_input.get<std::string>("opensmoke.profiles"));
 
       for (unsigned int i = 0; i < number_of_abscissas_; i++) {
-        for (unsigned int j = 0; j < string_list_additional.size(); j++) stream >> additional[j][i];
+        for (unsigned int j = 0; j < string_list_additional.size(); j++)
+          additional[j][i] = ReadDouble(stream);
         for (unsigned int j = 0; j < column_index_of_massfractions_profiles.size(); j++)
-          stream >> omega[j][i];
+          omega[j][i] = ReadDouble(stream);
       }
     } else {
       throw std::invalid_argument("Corrupted xml file: missing the profiles leaf");
@@ -604,13 +602,14 @@ void OutputReader::PrepareHeterogeneous() {
       stream.str(xml_main_input.get<std::string>("opensmoke.profiles"));
 
       for (unsigned int i = 0; i < number_of_abscissas_; i++) {
-        for (unsigned int j = 0; j < string_list_additional.size(); j++) stream >> additional[j][i];
+        for (unsigned int j = 0; j < string_list_additional.size(); j++)
+          additional[j][i] = ReadDouble(stream);
         for (unsigned int j = 0; j < column_index_of_massfractions_profiles.size(); j++)
-          stream >> omega[j][i];
+          omega[j][i] = ReadDouble(stream);
         for (unsigned int j = 0; j < column_index_of_surfacefractions_profiles.size(); j++)
-          stream >> Z[j][i];
+          Z[j][i] = ReadDouble(stream);
         for (unsigned int j = 0; j < column_index_of_bulkmasses_profiles.size(); j++)
-          stream >> massBulk[j][i];
+          massBulk[j][i] = ReadDouble(stream);
       }
     } else {
       throw std::invalid_argument("Corrupted xml file: missing the profiles leaf");
@@ -672,6 +671,24 @@ int OutputReader::SpeciesIndexFromName(const std::string& name) const {
 
 std::pair<std::vector<double>, std::vector<double>> OutputReader::GetSpeciesProfile(
     const std::string& name, const std::string& basis) const {
+  if (basis != "mass" && basis != "mole")
+    throw std::invalid_argument("basis must be \"mass\" or \"mole\", got \"" + basis +
+                                "\"");
+
+  // Surface layout: site species -> site fraction Z [-], bulk species -> mass per unit
+  // area [kg/m2] (what <bulk-masses> stores). Neither has a mass/mole fraction, so
+  // `basis` does not apply to them.
+  if (species_index_by_name_.find(name) == species_index_by_name_.end()) {
+    for (unsigned int j = 0; j < string_list_surfacefractions_sorted.size(); j++)
+      if (name == string_list_surfacefractions_sorted[j])
+        return std::make_pair(GetIndependentVariableProfile(),
+                              Z[sorted_index_surface[j]]);
+    for (unsigned int j = 0; j < string_list_bulkmasses_sorted.size(); j++)
+      if (name == string_list_bulkmasses_sorted[j])
+        return std::make_pair(GetIndependentVariableProfile(),
+                              massBulk[sorted_index_bulk[j]]);
+  }
+
   const int idx = SpeciesIndexFromName(name);
 
   std::vector<double> x = GetIndependentVariableProfile();

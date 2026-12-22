@@ -160,3 +160,9 @@ double TrapezoidWeight(const std::vector<double>& x, const unsigned int j,
   if (j < i_max) w += x[j + 1] - x[j];
   return 0.5 * w / (x[i_max] - x[i_min]);
 }
+
+double ReadDouble(std::istream& stream) {
+  std::string token;
+  if (!(stream >> token)) throw std::invalid_argument("Corrupted xml file: missing values");
+  return std::strtod(token.c_str(), nullptr);
+}

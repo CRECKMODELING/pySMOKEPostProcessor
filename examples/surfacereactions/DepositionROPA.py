@@ -16,7 +16,9 @@ sortlists = [['reactiontype']]  # Ask Luna why this is a list of lists  # classt
 lump_steps = 4  # To make it faster (less resolution)
 
 Bulk = CumulativeDeposition(    kineticFolder=kineticFolder, outputFolder=resultsFolder, class_group_file=surface_classes,  sort_type=sortlists, area=200./1E4, allCarbon=True)
-Soot = CumulativeSootProduction(kineticFolder=kineticFolder, outputFolder=resultsFolder, class_group_file=gas_classes,      sort_type=sortlists, volume=100./1E4)
+# The Surface_Data gas mechanism has no soot (no SOOT* species class, no BIN5+): its heaviest lumps BIN1A/BIN1B stand in
+Soot = CumulativeSootProduction(kineticFolder=kineticFolder, outputFolder=resultsFolder, class_group_file=gas_classes,      sort_type=sortlists, volume=100./1E4,
+                                soot_species=["BIN1A", "BIN1B"])
 
 fig,ax = plt.subplots(2,1,figsize=(10.5,12.), sharex=True)
 

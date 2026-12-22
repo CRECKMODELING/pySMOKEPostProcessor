@@ -654,10 +654,11 @@ void ROPA::RateOfProductionAnalysis2D(const unsigned int number_of_reactions,
     std::vector<unsigned int> global_production_reaction_indices;
     std::vector<unsigned int> global_destruction_reaction_indices;
 
-    unsigned int index_ll;
-    unsigned int index_lr;
-    unsigned int index_ul;
-    unsigned int index_ur;
+    // number_of_abscissas_ = corner not found
+    const unsigned int not_found = data_->number_of_abscissas_;
+    unsigned int index_ll = not_found;
+    unsigned int index_lr = not_found;
+    unsigned int index_ul = not_found;
 
     for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
       if (data_->additional[data_->index_x_coord][j] >= region_low_x &&
@@ -683,25 +684,11 @@ void ROPA::RateOfProductionAnalysis2D(const unsigned int number_of_reactions,
       }
     }
 
-    for (unsigned int j = 0; j < data_->number_of_abscissas_; j++) {
-      if (data_->additional[data_->index_x_coord][j] >= region_up_x &&
-          data_->additional[data_->index_z_coord][j] >= region_up_z) {
-        index_ur = j;
-        break;
-      }
-    }
-    // TODO ADD CHECK on idices
-    // if (index_min == index_max)
-    // {
-    //     if (index_max == data_->number_of_abscissas_ - 1)
-    //         index_min = index_max - 1;
-    //     else
-    //         index_max = index_min + 1;
-    // }
-    //
+    if (index_ll == not_found || index_lr == not_found || index_ul == not_found)
+      throw std::invalid_argument("2D ROPA: the region is outside the computational domain");
 
     std::vector<double> volume = data_->additional[data_->index_volume];
-    double total_volume;
+    double total_volume = 0.;
     for (unsigned int i = 0; i < data_->number_of_abscissas_; i++) {
       if (data_->additional[data_->index_x_coord][i] >=
               data_->additional[data_->index_x_coord][index_ll] &&

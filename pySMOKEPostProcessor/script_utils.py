@@ -174,14 +174,16 @@ def reactionrates_byclasses(
                 heterogeneous_reactions=heterogeneous_reactions )
             allcoeffs.extend(tot_rop_dct["reaction_indices"])
         if len(allcoeffs) > 0:
-            allcoeffs = list(set(allcoeffs))
+            # ROPA indices are 0-based, the class table is numbered from 1
+            allcoeffs = [i + 1 for i in set(allcoeffs)]
             rxns_sorted_df = rxns_sorted_df.loc[allcoeffs]
 
         rxn_class_df = filter_class0(rxns_sorted_df, filter_dcts[i])
         rxn_class_series = sortby0(rxn_class_df, sortlist, dropunsorted=False)
 
         # rates
-        rates_df = pp.reactionrategroups(rxn_class_series, x, threshold=threshs[i])
+        rates_df = pp.reactionrategroups(rxn_class_series, x, threshold=threshs[i],
+                                         heterogeneous_reactions=heterogeneous_reactions)
         sortdfs.append(rates_df)
 
     return sortdfs

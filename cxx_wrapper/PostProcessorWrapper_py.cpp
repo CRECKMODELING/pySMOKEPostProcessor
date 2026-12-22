@@ -192,9 +192,9 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::call_guard<py::gil_scoped_release>())
       .def("setUpperBound", &SensitivityCalculator::SetUpperBound, py::arg("upperBound"),
            py::call_guard<py::gil_scoped_release>())
-      .def("prepare", [](SensitivityCalculator& self, const std::string& phase) {
-             self.Prepare(PhaseFromName(phase)); },
-           py::arg("phase") = "gas", py::call_guard<py::gil_scoped_release>())
+      .def("prepare",[](SensitivityCalculator& self, const std::string& phase) {
+            self.Prepare(PhaseFromName(phase)); },
+          py::arg("phase") = "gas", py::call_guard<py::gil_scoped_release>())
       .def("sensitivityAnalysis", &SensitivityCalculator::Sensitivity_Analysis,
            py::arg("number_of_reactions") = 10, py::call_guard<py::gil_scoped_release>())
       .def("readSensitivityCoefficients",
@@ -202,6 +202,18 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
            py::call_guard<py::gil_scoped_release>())
       .def("getSensitivityProfile", &SensitivityCalculator::GetSensitivityProfile,
            py::arg("reaction_index"), py::call_guard<py::gil_scoped_release>())
+      .def("normalizedProfiles", &SensitivityCalculator::NormalizedProfiles,
+           "Normalised profile of every parameter: numpy array (parameters x points).")
+      .def("steadyState", &SensitivityCalculator::SteadyState,
+          "True if the target file holds one steady-state sensitivity (single point: the "
+          "last Output.xml point) instead of a profile.")
+      .def("parameterReaction", &SensitivityCalculator::parameterReaction,
+           "0-based reaction of each parameter (falloff/CABR k_inf -> their reaction).")
+      .def("reduceProfiles", &SensitivityCalculator::ReduceProfiles, py::arg("profiles"),
+           py::arg("number_of_items"),
+           "Window reduction + ordering of each row of a (rows x points) matrix; results "
+           "in reactions() (0-based row indices) and sensitivityCoefficients().",
+           py::call_guard<py::gil_scoped_release>())
       .def("reactions", &SensitivityCalculator::reactions,
            py::call_guard<py::gil_scoped_release>())
       .def("sensitivityCoefficients", &SensitivityCalculator::sensitivityCoefficients,
@@ -286,7 +298,9 @@ PYBIND11_MODULE(pySMOKEPostProcessor, m) {
       .def("mainClass", &ReactionClass::mainClass,
            py::call_guard<py::gil_scoped_release>())
       .def("subClass", &ReactionClass::subClass, py::call_guard<py::gil_scoped_release>())
-      .def("mergeDuplicates",  
+      .def("mergeGroup", &ReactionClass::mergeGroup,
+           py::call_guard<py::gil_scoped_release>())
+      .def("mergeDuplicates",
           // C++ style parameters-by-reference needs Python translation
           [](const ReactionClass& self,
              const std::vector<std::vector<int>>& species_indices,
