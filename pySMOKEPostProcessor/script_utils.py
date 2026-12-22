@@ -2,21 +2,25 @@
 wrapper functions calling multiple functionalities
 """
 
-from .maps.KineticMap import KineticMap
-from .maps.OpenSMOKEppXMLFile import OpenSMOKEppXMLFile
 from .postprocessor import PostProcessor
 from .reaction_classes import FluxByClass, assignclass
 from .reaction_classes_utilities.reaction_classes_calc import filter_class0, sortby0
 
 
-def get_sortedrxns(kin_xml_fld, class_groups_file):
+def get_sortedrxns(pp: PostProcessor, class_groups_file, heterogeneous_reactions: bool = False):
     """
     return dataframe of sorted reaction classes based on the specified class groups file
+
+    Args:
+        pp: a PostProcessor for the mechanism/simulation pair to classify. Classification
+            itself only depends on the mechanism, but reading it requires the same
+            ProfilesDatabase every other analysis on `pp` already uses (no output-folder
+            re-parse per call: build `pp` once, reuse it here and for the ROPA calls that
+            follow, e.g. via process_classes(..., pp=pp)).
+        class_groups_file: path to the plain-text class-groups file.
+        heterogeneous_reactions: classify the surface mechanism instead of the gas one.
     """
-    km = KineticMap(
-        kin_xml_fld,
-    )
-    rxns_sorted_obj, _ = assignclass(km, class_groups_file)
+    rxns_sorted_obj, _ = assignclass(pp, class_groups_file, heterogeneous_reactions)
 
     return rxns_sorted_obj
 
@@ -31,14 +35,16 @@ def process_classes(
     species_list,
     sortlists,
     ropa_type,
-    n_of_rxns=100,
+    n_of_rxns: int = 100,
     filter_dcts=None,
     threshs=None,
     weigh="normbyspecies",
-    local_value=0.0,
-    upper_value=0.0,
-    lower_value=0.0,
-    mass_ropa=False,
+    local_value: float =0.0,
+    upper_value: float =0.0,
+    lower_value: float =0.0,
+    mass_ropa: bool = False,
+    heterogeneous_reactions: bool = False,
+    pp: PostProcessor = None,
 ):
     sortdfs = []
 
@@ -47,8 +53,9 @@ def process_classes(
     if threshs is None:
         threshs = [1e-3] * len(sortlists)
 
-    # pp -- for ropa
-    pp = PostProcessor(kin_xml_fld, simul_fld)
+    # If a pre-existing pp is passed, no reason to re-build it.
+    if pp is None:
+        pp = PostProcessor(kin_xml_fld, simul_fld)
     # initialize
     fluxbyclass = FluxByClass(rxns_sorted_obj, verbose=False)
 
@@ -67,8 +74,9 @@ def process_classes(
             lower_value=lower_value,
             upper_value=upper_value,
             number_of_reactions=n_of_rxns,
-            mass_ropa=mass_ropa,
-        )
+            mass_ropa=(mass_ropa and not heterogeneous_reactions),
+            heterogeneous_reactions=heterogeneous_reactions,
+            include_names=False )
 
     # assign flux and process according to selected criteria
     fluxbyclass.process_flux(
@@ -104,22 +112,24 @@ def cumulative_rates(
     n_of_rxns=100,
     mass_ropa=False,
     threshold=0.01,
+    heterogeneous_reactions = False,
+    pp=None,
 ):
     # pp -- for ropa
-    pp = PostProcessor(kin_xml_fld, simul_fld)
-    # output - for x axis
-    output = OpenSMOKEppXMLFile(simul_fld, kin_xml_fld)
-    try:
-        x = getattr(output, x_axis)
-    except AttributeError:
-        print(' * Warning: attribute {} not found. using "time" as default'.format(x_axis))
-        x = output.time  # x coordinate
+    if pp is None:
+        pp = PostProcessor(kin_xml_fld, simul_fld)
+    # x_axis is kept for signature compatibility but no longer picks an arbitrary
+    # Output.xml property by name - getIndependentVariableProfile() (time for a
+    # reactor, the spatial coordinate for a flame) replaced the old per-call
+    # OpenSMOKEppXMLFile re-parse this used to do just to get an x-axis.
+    x = pp.getIndependentVariableProfile()
     # ROPA for each species - if species_list contains dictionary, extract flux for each
     cum_df_dct = dict.fromkeys(species_list)
     for species in species_list:
         tot_rop_dct = pp.RateOfProductionAnalysis(
-            species, ropa_type="global", number_of_reactions=n_of_rxns, mass_ropa=mass_ropa
-        )
+            species, ropa_type="global", number_of_reactions=n_of_rxns,
+            mass_ropa=(mass_ropa and not heterogeneous_reactions),
+            heterogeneous_reactions=heterogeneous_reactions )
         cum_df_dct[species] = pp.cumulativerates(x, tot_rop_dct, rate_type=rate_type, threshold=threshold)
 
     return cum_df_dct
@@ -138,6 +148,8 @@ def reactionrates_byclasses(
     filter_dcts=None,
     threshs=None,
     mass_ropa=False,
+    heterogeneous_reactions = False,
+    pp=None,
 ):
     sortdfs = []
 
@@ -147,32 +159,31 @@ def reactionrates_byclasses(
         threshs = [1e-3] * len(sortlists)
 
     # pp -- for reactionrates
-    pp = PostProcessor(kin_xml_fld, simul_fld)
-    # output - for x axis
-    output = OpenSMOKEppXMLFile(simul_fld, kin_xml_fld)
-    try:
-        x = getattr(output, x_axis)
-    except AttributeError:
-        print(' * Warning: attribute {} not found. using "time" as default'.format(x_axis))
-        x = output.time  # x coordinate
+    if pp is None:
+        pp = PostProcessor(kin_xml_fld, simul_fld)
+    # x_axis: see the identical note in cumulative_rates above.
+    x = pp.getIndependentVariableProfile()
 
     for i, sortlist in enumerate(sortlists):
         # filter
         allcoeffs = []
         for species in filter_by_species:
             tot_rop_dct = pp.RateOfProductionAnalysis(
-                species, ropa_type="global", number_of_reactions=100, mass_ropa=mass_ropa
-            )
+                species, ropa_type="global", number_of_reactions=100,
+                mass_ropa=(mass_ropa and not heterogeneous_reactions),
+                heterogeneous_reactions=heterogeneous_reactions )
             allcoeffs.extend(tot_rop_dct["reaction_indices"])
         if len(allcoeffs) > 0:
-            allcoeffs = list(set(allcoeffs))
+            # ROPA indices are 0-based, the class table is numbered from 1
+            allcoeffs = [i + 1 for i in set(allcoeffs)]
             rxns_sorted_df = rxns_sorted_df.loc[allcoeffs]
 
         rxn_class_df = filter_class0(rxns_sorted_df, filter_dcts[i])
         rxn_class_series = sortby0(rxn_class_df, sortlist, dropunsorted=False)
 
         # rates
-        rates_df = pp.reactionrategroups(rxn_class_series, x, threshold=threshs[i])
+        rates_df = pp.reactionrategroups(rxn_class_series, x, threshold=threshs[i],
+                                         heterogeneous_reactions=heterogeneous_reactions)
         sortdfs.append(rates_df)
 
     return sortdfs

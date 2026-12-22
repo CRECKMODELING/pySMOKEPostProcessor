@@ -21,9 +21,15 @@ set(CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 
 # -----------------------------------------------------------------------------
 # C++ Standard
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# -----------------------------------------------------------------------------
+# Standalone cxx_wrapper/testfiles/*.cpp drivers: bypass pybind entirely, fast
+# iteration loop for the C++ backend. Off by default so it never affects the
+# scikit-build-core wheel/pip path; enable with -DPYSMOKE_BUILD_TESTFILES=ON.
+option(PYSMOKE_BUILD_TESTFILES "Build standalone testfiles/*.cpp drivers" OFF)
 
 # -----------------------------------------------------------------------------
 # Detect if building via scikit-build-core
@@ -55,7 +61,8 @@ message(STATUS "Searching for Boost...")
 # Try to find Boost with modern config first (Boost 1.70+)
 # If not found, fall back to FindBoost module for older versions
 # (e.g., manylinux boost169)
-find_package(Boost 1.70 QUIET CONFIG)
+#find_package(Boost 1.70 QUIET CONFIG)
+find_package(Boost 1.70 REQUIRED COMPONENTS filesystem system)
 
 if(NOT Boost_FOUND)
   # Fallback to FindBoost module for older versions (Boost < 1.70)
@@ -75,7 +82,7 @@ endif()
 if(Boost_FOUND)
   message(STATUS "Boost found: ${Boost_VERSION}")
   if(Boost_INCLUDE_DIRS)
-    message(STATUS "Boost include: ${Boost_INCLUDE_DIRS}")
+    message(STATUS "Boost include: ${Boost_INCLUDE_DIRS}") # This is the correct one
   elseif(Boost_INCLUDE_DIR)
     message(STATUS "Boost include: ${Boost_INCLUDE_DIR}")
   endif()
@@ -92,10 +99,25 @@ include(cmake/external/Eigen3.cmake)
 include(cmake/external/pybind11.cmake)
 
 # -----------------------------------------------------------------------------
-# Fetch OpenSMOKEpp v0.22
+# Fetch OpenSMOKEpp v0.25
 include(cmake/external/OpenSMOKEpp.cmake)
 
 # -----------------------------------------------------------------------------
 # Source code subdirectories
 # -----------------------------------------------------------------------------
 add_subdirectory(cxx_wrapper)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
+
+set(LIBRARIES ${Boost_LIBRARIES}
+              ${Python3_LIBRARIES}
+              )
+set(INCLUDE ${Boost_INCLUDE_DIRS}
+            ${EIGEN3_INCLUDE_DIR}
+            ${OPENSMOKE_INCLUDE}
+            ${Python3_INCLUDE_DIRS}
+            )
+
+# testfiles/*.cpp executable targets (PYSMOKE_BUILD_TESTFILES) are defined in
+# cxx_wrapper/CMakeLists.txt, next to the main module target whose Boost/Eigen
+# linking logic they reuse.

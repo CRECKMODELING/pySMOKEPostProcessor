@@ -2,7 +2,7 @@
 
 ## Pre-built Wheels
 
-Pre-built wheels are available on the [releases page](https://github.com/tdinelli/pySMOKEPostProcessor/releases).
+Pre-built wheels are available on the [releases page](https://github.com/CRECKMODELING/pySMOKEPostProcessor/releases).
 
 ```bash
 # Download and install wheel for your platform
@@ -23,7 +23,7 @@ C++ compiler and conda/mamba package manager.
 
 ```bash
 # Clone repository
-git clone https://github.com/tdinelli/pySMOKEPostProcessor.git
+git clone https://github.com/CRECKMODELING/pySMOKEPostProcessor.git
 cd pySMOKEPostProcessor
 
 # Create and activate conda environment
@@ -37,7 +37,7 @@ pip install -e .       # For developers (editable mode)
 
 Build time: 2-5 minutes. The build system automatically:
 1. Detects Boost and Eigen3 from conda
-2. Fetches pybind11 and OpenSMOKEpp v0.22
+2. Fetches pybind11 and OpenSMOKEpp v0.25
 3. Compiles C++ extension module
 
 ## Platform Setup
@@ -110,7 +110,7 @@ conda env remove -n pySMOKEPostProcessor
 ## Dependencies
 
 ### Auto-installed during build
-- OpenSMOKEpp v0.22
+- OpenSMOKEpp v0.25
 - pybind11 ≥2.11
 - Eigen3 ≥3.3
 
@@ -131,6 +131,6 @@ conda env remove -n pySMOKEPostProcessor
 
 ## Help
 
-- Issues: https://github.com/tdinelli/pySMOKEPostProcessor/issues
+- Issues: https://github.com/CRECKMODELING/pySMOKEPostProcessor/issues
 - Examples: `examples/` directory
 - Documentation: https://creckmodeling.chem.polimi.it/
