@@ -35,6 +35,9 @@
 |                                                                         |
 \*-----------------------------------------------------------------------*/
 
+#include <cstdlib>
+#include <cmath>
+
 ProfilesDatabase::ProfilesDatabase(void) {
   iSensitivityEnabled_ = false;
   iROPAEnabled_ = false;
@@ -252,10 +255,25 @@ void ProfilesDatabase::Prepare() {
       std::stringstream stream;
       stream.str(xml_main_input.get<std::string>("opensmoke.profiles"));
 
+      // Formatted double extraction sets failbit on valid subnormal values
+      // with libc++. Read tokens first so underflow cannot stop later profiles.
+      auto read_value = [&stream](unsigned int row, unsigned int column) {
+        std::string token;
+        if (!(stream >> token))
+          throw std::invalid_argument("Truncated profiles at row " + std::to_string(row + 1) +
+                                      ", column " + std::to_string(column + 1));
+        char* end = nullptr;
+        const double value = std::strtod(token.c_str(), &end);
+        if (end == token.c_str() || *end != '\0' || !std::isfinite(value))
+          throw std::invalid_argument("Invalid profile value at row " + std::to_string(row + 1) +
+                                      ", column " + std::to_string(column + 1) + ": " + token);
+        return value;
+      };
       for (unsigned int i = 0; i < number_of_abscissas_; i++) {
-        for (unsigned int j = 0; j < string_list_additional.size(); j++) stream >> additional[j][i];
+        for (unsigned int j = 0; j < string_list_additional.size(); j++)
+          additional[j][i] = read_value(i, j);
         for (unsigned int j = 0; j < column_index_of_massfractions_profiles.size(); j++)
-          stream >> omega[j][i];
+          omega[j][i] = read_value(i, string_list_additional.size() + j);
       }
     } else {
       throw std::invalid_argument("Corrupted xml file: missing the profiles leaf");

@@ -404,8 +404,14 @@ class PostProcessor:
 
         # drop indexes of bw rxn
         rrsum = rrsum.drop(labels=rrdel)
+        # Fail at the source of invalid rates rather than with an empty DataFrame.
+        if not np.isfinite(rrsum.to_numpy()).all():
+            raise ValueError("Non-finite integrated reaction rates; check the input profiles and kinetic rates.")
+        total = np.sum(abs(rrsum))
+        if total == 0:
+            return pd.DataFrame(index=xaxis)
         # check cumulative contribution and delete based on threshold
-        rrsum /= np.sum(abs(rrsum))  # abs?
+        rrsum /= total
         filteredidxs = list(rrsum[abs(rrsum) > threshold].index)
         filtered_rr = [rr[key] for key in filteredidxs]
 
@@ -415,6 +421,8 @@ class PostProcessor:
             name = ropa_df["reaction_names_split"][idx]
             pct = rrsum[idx] * 100
             names_wpct.append("{} {:.5f}%".format(name, pct))
+        if not filtered_rr:
+            return pd.DataFrame(index=xaxis)
         cumulativerates_df = pd.DataFrame(np.array(filtered_rr).T, columns=names_wpct, index=xaxis)
 
         return cumulativerates_df

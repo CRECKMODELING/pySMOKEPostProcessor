@@ -83,9 +83,14 @@ class KineticMap:
             "HE": 4.002999782562256,
             "AR": 39.948001861572270,
             "S": 32.065,
+            "F": 18.998403163,
+            "KR": 83.798,
         }
 
-        mwe = np.array([element_weights.get(elem, 0.0) for elem in elements], dtype=np.float32)
+        unknown = set(elements) - element_weights.keys()
+        if unknown:
+            raise ValueError(f"Missing atomic weights for elements: {sorted(unknown)}")
+        mwe = np.array([element_weights[elem] for elem in elements], dtype=np.float32)
 
         # Species molecular weights
         mws = np.dot(atomic, mwe)
