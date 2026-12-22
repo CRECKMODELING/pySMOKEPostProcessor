@@ -153,7 +153,7 @@ cd pySMOKEPostProcessor
 # 2. Create and activate the conda environment (native deps: Boost, Eigen,
 #    CMake, plus the Python runtime dependencies)
 conda env create -f environment.yml
-conda activate pdev          # environment name as declared in environment.yml
+conda activate pp            # environment name as declared in environment.yml
 
 # 3. Install the package
 pip install .                  # end users
@@ -260,7 +260,7 @@ python RateOfProductionAnalysis_1.py
 \begin{lstlisting}[language=bash]
 pip uninstall pySMOKEPostProcessor
 conda deactivate
-conda env remove -n pdev
+conda env remove -n pp
 \end{lstlisting}
 
 % =============================================================================
@@ -2098,7 +2098,7 @@ Adding a new C++-backed analysis typically means:
 \item bind the class in \pkg{PostProcessorWrapper\_py.cpp}
   (\pkg{py::class\_<Foo>(m, "Foo")...}), following the existing widget
   pattern (setters, a run method, getters for indices/coefficients);
-\item rebuild (\pkg{pip install -e .} in the \pkg{pdev} environment);
+\item rebuild (\pkg{pip install -e .} in the \pkg{pp} environment);
 \item wrap it in \pkg{postprocessor.py} as a new \pkg{PostProcessor} method,
   following the "fresh widget, push config, run, pull indices, resolve
   names via \pkg{self.km}/\pkg{self.kmhet}" pattern used by every existing

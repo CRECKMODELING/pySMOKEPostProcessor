@@ -3,7 +3,7 @@ Generates the PNG figures embedded in guide/UserGuide.tex, straight from the
 public API using the fixture data under examples/data/. Not part of the
 package; run once with:
 
-    conda run -n pdev python guide/gen_figures.py
+    conda run -n pp python guide/gen_figures.py
 
 from the repository root. Every figure is saved at 400 dpi into guide/figures/
 (this guide is a digital reference, not meant to be printed, so figures are
